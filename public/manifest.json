@@ -1,0 +1,17 @@
+{
+  "name": "ChaiQ - Agricultural Intelligence",
+  "short_name": "ChaiQ",
+  "description": "Agricultural intelligence and tea crop-health platform for Uganda.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F6F7F4",
+  "theme_color": "#2A6F3B",
+  "icons": [
+    {
+      "src": "/assets/aistudio/Gemini_Generated_Image_fz45sxfz45sxfz45__1__272385d7.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

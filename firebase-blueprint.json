@@ -1,0 +1,278 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Stores farmer, field officer, organisation admin, and platform admin profile data.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID", "maxLength": 128 },
+        "displayName": { "type": "string", "description": "Full name", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "description": "Uganda mobile number", "maxLength": 30 },
+        "role": { "type": "string", "enum": ["farmer", "field_officer", "org_admin", "super_admin"] },
+        "organisationId": { "type": "string", "description": "Affiliated organisation ID", "maxLength": 128 },
+        "organisationName": { "type": "string", "maxLength": 120 },
+        "district": { "type": "string", "description": "Uganda district (e.g. Kabarole, Bushenyi)", "maxLength": 80 },
+        "subCounty": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 120 },
+        "preferredLanguage": { "type": "string", "enum": ["English", "Luganda", "Runyankore", "Swahili"] },
+        "subscription": { "type": "string", "enum": ["Free", "Premium"] },
+        "farmHealth": { "type": "number" },
+        "credits": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role"]
+    },
+    "Organisation": {
+      "title": "Organisation",
+      "description": "Tea cooperative, estate, agronomy NGO, or factory organisation in Uganda.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "enum": ["Cooperative", "Tea Estate", "Extension NGO", "Processor"] },
+        "district": { "type": "string", "maxLength": 80 },
+        "region": { "type": "string", "maxLength": 80 },
+        "contactEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "contactPhone": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "type", "district", "status", "createdAt"]
+    },
+    "Farm": {
+      "title": "Farm",
+      "description": "Registered tea farm record owned by a farmer.",
+      "type": "object",
+      "properties": {
+        "farmerId": { "type": "string", "maxLength": 128 },
+        "farmerName": { "type": "string", "maxLength": 100 },
+        "organisationId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "district": { "type": "string", "maxLength": 80 },
+        "subCounty": { "type": "string", "maxLength": 80 },
+        "parish": { "type": "string", "maxLength": 80 },
+        "acreage": { "type": "number" },
+        "elevationMeters": { "type": "number" },
+        "soilMoisture": { "type": "number" },
+        "soilPh": { "type": "number" },
+        "nitrogenLevel": { "type": "string", "enum": ["Low", "Good", "Optimal"] },
+        "healthScore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmerId", "name", "district", "acreage", "createdAt"]
+    },
+    "FarmPlot": {
+      "title": "Farm Plot",
+      "description": "Individual tea block or plot within a farm.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string", "maxLength": 128 },
+        "farmerId": { "type": "string", "maxLength": 128 },
+        "organisationId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "teaVariety": { "type": "string", "maxLength": 80 },
+        "areaAcres": { "type": "number" },
+        "growthStage": { "type": "string", "maxLength": 80 },
+        "healthScore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "farmerId", "name", "teaVariety", "areaAcres", "createdAt"]
+    },
+    "Observation": {
+      "title": "Crop Observation",
+      "description": "AI-assisted crop-health observation and diagnosis record with offline sync support.",
+      "type": "object",
+      "properties": {
+        "farmerId": { "type": "string", "maxLength": 128 },
+        "farmerName": { "type": "string", "maxLength": 100 },
+        "farmId": { "type": "string", "maxLength": 128 },
+        "farmName": { "type": "string", "maxLength": 120 },
+        "plotId": { "type": "string", "maxLength": 128 },
+        "plotName": { "type": "string", "maxLength": 100 },
+        "organisationId": { "type": "string", "maxLength": 128 },
+        "district": { "type": "string", "maxLength": 80 },
+        "clientOfflineId": { "type": "string", "maxLength": 128 },
+        "diseaseName": { "type": "string", "maxLength": 120 },
+        "affectedArea": { "type": "string", "maxLength": 100 },
+        "cause": { "type": "string", "maxLength": 100 },
+        "confidence": { "type": "number" },
+        "severity": { "type": "string", "enum": ["Low", "Medium", "High"] },
+        "treatmentSteps": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "imageDataUrl": { "type": "string", "maxLength": 350000 },
+        "status": { "type": "string", "enum": ["Open", "In Treatment", "Follow-up Due", "Resolved", "Escalated"] },
+        "followUpDate": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmerId", "diseaseName", "confidence", "severity", "treatmentSteps", "status", "createdAt"]
+    },
+    "CropCase": {
+      "title": "Crop Health Case",
+      "description": "Organisation-managed crop-health case escalated or tracked from observations.",
+      "type": "object",
+      "properties": {
+        "observationId": { "type": "string", "maxLength": 128 },
+        "organisationId": { "type": "string", "maxLength": 128 },
+        "farmerId": { "type": "string", "maxLength": 128 },
+        "farmerName": { "type": "string", "maxLength": 100 },
+        "farmId": { "type": "string", "maxLength": 128 },
+        "farmName": { "type": "string", "maxLength": 120 },
+        "district": { "type": "string", "maxLength": 80 },
+        "diseaseName": { "type": "string", "maxLength": 120 },
+        "severity": { "type": "string", "enum": ["Low", "Medium", "High"] },
+        "assignedOfficerId": { "type": "string", "maxLength": 128 },
+        "assignedOfficerName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["Open", "Assigned", "Monitoring", "Resolved", "Escalated"] },
+        "agronomicNotes": { "type": "string", "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organisationId", "farmerId", "diseaseName", "severity", "status", "createdAt"]
+    },
+    "FieldVisit": {
+      "title": "Field Visit",
+      "description": "Record of a field extension officer visit to a tea farm.",
+      "type": "object",
+      "properties": {
+        "organisationId": { "type": "string", "maxLength": 128 },
+        "officerId": { "type": "string", "maxLength": 128 },
+        "officerName": { "type": "string", "maxLength": 100 },
+        "farmerId": { "type": "string", "maxLength": 128 },
+        "farmerName": { "type": "string", "maxLength": 100 },
+        "farmId": { "type": "string", "maxLength": 128 },
+        "farmName": { "type": "string", "maxLength": 120 },
+        "caseId": { "type": "string", "maxLength": 128 },
+        "visitDate": { "type": "string", "maxLength": 40 },
+        "findings": { "type": "string", "maxLength": 1500 },
+        "recommendations": { "type": "string", "maxLength": 1500 },
+        "followUpRequired": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organisationId", "officerId", "farmerId", "farmId", "visitDate", "findings", "recommendations", "createdAt"]
+    },
+    "FollowUp": {
+      "title": "Follow-up Record",
+      "description": "Scheduled or completed follow-up check on a tea crop observation.",
+      "type": "object",
+      "properties": {
+        "observationId": { "type": "string", "maxLength": 128 },
+        "farmerId": { "type": "string", "maxLength": 128 },
+        "farmerName": { "type": "string", "maxLength": 100 },
+        "organisationId": { "type": "string", "maxLength": 128 },
+        "diseaseName": { "type": "string", "maxLength": 120 },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "outcome": { "type": "string", "enum": ["Pending", "Improving", "Resolved", "Worsened", "Escalated"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["observationId", "farmerId", "dueDate", "outcome", "createdAt"]
+    },
+    "Alert": {
+      "title": "Alert",
+      "description": "Agronomic, pest, or weather alert for tea farming districts.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "type": { "type": "string", "enum": ["warning", "info", "danger"] },
+        "category": { "type": "string", "enum": ["Pest", "Disease", "Weather", "Advisory"] },
+        "region": { "type": "string", "maxLength": 100 },
+        "organisationId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "type", "createdAt"]
+    },
+    "Listing": {
+      "title": "Marketplace Listing",
+      "description": "Trade listing for green tea leaf, inputs, equipment, or agronomy services.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "district": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "price": { "type": "number" },
+        "currency": { "type": "string", "enum": ["UGX", "USD", "KSh"] },
+        "category": { "type": "string", "enum": ["Leaves", "Equipment", "Services", "Inputs", "Other"] },
+        "status": { "type": "string", "enum": ["Available", "Sold"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "authorName", "title", "description", "price", "category", "status", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Immutable administrative and security event log.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "organisationId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 120 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "action", "entityType", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": "UserProfile",
+      "description": "Individual farmer, officer, and admin profiles."
+    },
+    "/users/{uid}/diagnoses/{diagnosisId}": {
+      "schema": "Observation",
+      "description": "Legacy diagnosis subcollection retained for backwards compatibility."
+    },
+    "/organisations/{orgId}": {
+      "schema": "Organisation",
+      "description": "Tea cooperatives, estates, and agronomy organisations."
+    },
+    "/farms/{farmId}": {
+      "schema": "Farm",
+      "description": "Registered tea farms."
+    },
+    "/farms/{farmId}/plots/{plotId}": {
+      "schema": "FarmPlot",
+      "description": "Tea plots/blocks belonging to a farm."
+    },
+    "/observations/{obsId}": {
+      "schema": "Observation",
+      "description": "Crop-health photo observations and AI diagnosis reports."
+    },
+    "/cases/{caseId}": {
+      "schema": "CropCase",
+      "description": "Organisation crop-health case queue."
+    },
+    "/fieldVisits/{visitId}": {
+      "schema": "FieldVisit",
+      "description": "Field officer extension visit logs."
+    },
+    "/followUps/{followUpId}": {
+      "schema": "FollowUp",
+      "description": "Post-diagnosis follow-up tracking records."
+    },
+    "/alerts/{alertId}": {
+      "schema": "Alert",
+      "description": "District pest, disease, and weather alerts."
+    },
+    "/listings/{listingId}": {
+      "schema": "Listing",
+      "description": "Marketplace trade listings."
+    },
+    "/auditLogs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Immutable audit trail for governance and compliance."
+    }
+  }
+}

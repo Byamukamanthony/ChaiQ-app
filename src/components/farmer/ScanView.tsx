@@ -1,0 +1,622 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Upload,
+  X,
+  Zap,
+  CheckCircle2,
+  AlertCircle,
+  Volume2,
+  Square,
+  Loader2,
+  WifiOff,
+  RefreshCw,
+  Languages,
+  Sprout,
+} from 'lucide-react';
+import {
+  analyzeAndSaveObservation,
+  compressImageForUpload,
+  requestTtsAudio,
+} from '../../lib/diagnosisEngine';
+import { listQueuedObservations, QueuedObservation } from '../../lib/offlineQueue';
+import {
+  CropObservation,
+  Farm,
+  FarmPlot,
+  SupportedLanguage,
+  UserProfile,
+} from '../../types/agritech';
+import { SUPPORTED_LANGUAGES } from '../../lib/ugandaData';
+import Button from '../Button';
+import Badge from '../Badge';
+
+interface ScanViewProps {
+  profile: UserProfile;
+  farms: Farm[];
+  plotsByFarm: Record<string, FarmPlot[]>;
+  isOnline: boolean;
+  initialObservation?: CropObservation | null;
+  initialFarmId?: string | null;
+  onClose: () => void;
+  onSyncPending: () => Promise<void>;
+}
+
+export default function ScanView({
+  profile,
+  farms,
+  plotsByFarm,
+  isOnline,
+  initialObservation = null,
+  initialFarmId = null,
+  onClose,
+  onSyncPending,
+}: ScanViewProps) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraRetryNonce, setCameraRetryNonce] = useState(0);
+  const [torchOn, setTorchOn] = useState(false);
+  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(
+    initialObservation?.imageDataUrl || null
+  );
+
+  const [selectedFarmId, setSelectedFarmId] = useState<string>(
+    initialFarmId || farms[0]?.id || ''
+  );
+  const [selectedPlotId, setSelectedPlotId] = useState<string>('');
+  const [notes, setNotes] = useState('');
+
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [queuedNotice, setQueuedNotice] = useState<string | null>(null);
+  const [pendingQueue, setPendingQueue] = useState<QueuedObservation[]>([]);
+  const [result, setResult] = useState<CropObservation | null>(initialObservation);
+  const [showFullPlan, setShowFullPlan] = useState(false);
+
+  const [selectedLang, setSelectedLang] = useState<SupportedLanguage>(
+    profile.preferredLanguage || 'English'
+  );
+  const [isLoadingAudio, setIsLoadingAudio] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [savedBanner, setSavedBanner] = useState(false);
+
+  const availablePlots = selectedFarmId ? plotsByFarm[selectedFarmId] || [] : [];
+  const needsLiveCamera = !result && !previewDataUrl;
+
+  useEffect(() => {
+    listQueuedObservations(profile.uid).then(setPendingQueue).catch(() => {});
+  }, [profile.uid, queuedNotice, isOnline]);
+
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!needsLiveCamera) {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+      setCameraActive(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const startCamera = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError('Live camera preview is unavailable in this browser. Use Upload Photo below.');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+        setCameraActive(true);
+        setCameraError(null);
+      } catch {
+        setCameraError('Camera access not granted. You can still upload a tea leaf photo from your device.');
+      }
+    };
+
+    startCamera();
+
+    return () => {
+      cancelled = true;
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+    };
+  }, [needsLiveCamera, cameraRetryNonce]);
+
+  const toggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    try {
+      const capabilities = track.getCapabilities?.() as any;
+      if (capabilities?.torch) {
+        const next = !torchOn;
+        await track.applyConstraints({ advanced: [{ torch: next }] as any });
+        setTorchOn(next);
+      }
+    } catch {
+      // Torch not supported
+    }
+  };
+
+  const processFile = async (file: File) => {
+    setError(null);
+    setQueuedNotice(null);
+    setIsAnalyzing(true);
+    try {
+      const compressed = await compressImageForUpload(file);
+      setPreviewDataUrl(compressed.dataUrl);
+
+      const farm = farms.find((f) => f.id === selectedFarmId);
+      const plot = availablePlots.find((p) => p.id === selectedPlotId);
+
+      const outcome = await analyzeAndSaveObservation(compressed, {
+        profile,
+        farmId: farm?.id,
+        farmName: farm?.name,
+        plotId: plot?.id,
+        plotName: plot?.name,
+        notes: notes.trim() || undefined,
+      });
+
+      if ('observation' in outcome) {
+        setResult(outcome.observation);
+        setSavedBanner(true);
+      } else {
+        setQueuedNotice(
+          'Offline mode: Photo compressed and saved locally. It will auto-sync when connection returns.'
+        );
+        const items = await listQueuedObservations(profile.uid);
+        setPendingQueue(items);
+      }
+    } catch (err: any) {
+      const msg = typeof err?.message === 'string' && err.message.startsWith('{')
+        ? 'Unable to save observation to your farm records. Please check your connection and permissions.'
+        : err?.message || 'Unable to analyze leaf photo. Please try again.';
+      setError(msg);
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const handleCaptureFromCamera = async () => {
+    const video = videoRef.current;
+    if (!video || !cameraActive) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 800;
+    canvas.height = video.videoHeight || 800;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.85)
+    );
+    if (!blob) return;
+    const file = new File([blob], `tea-scan-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    await processFile(file);
+  };
+
+  const handleFileInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      await processFile(file);
+    }
+    e.target.value = '';
+  };
+
+  const handleSpeak = async () => {
+    if (!result) return;
+    if (isSpeaking && audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+      setIsSpeaking(false);
+      return;
+    }
+    if (isLoadingAudio) return;
+
+    setIsLoadingAudio(true);
+    setError(null);
+    try {
+      const summaryText = `Diagnosis: ${result.diseaseName}. Severity: ${result.severity}. ${
+        result.recommendedAction || ''
+      } Treatment steps: ${result.treatmentSteps.join('. ')}`;
+
+      const { audioBase64, mimeType } = await requestTtsAudio(summaryText, selectedLang);
+      const audio = new Audio(`data:${mimeType};base64,${audioBase64}`);
+      audioRef.current = audio;
+      audio.onended = () => setIsSpeaking(false);
+      audio.onerror = () => setIsSpeaking(false);
+      setIsSpeaking(true);
+      await audio.play();
+    } catch (err: any) {
+      setError(err?.message || 'Unable to play voice guidance.');
+      setIsSpeaking(false);
+    } finally {
+      setIsLoadingAudio(false);
+    }
+  };
+
+  const resetForNewScan = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    setIsSpeaking(false);
+    setResult(null);
+    setPreviewDataUrl(null);
+    setError(null);
+    setQueuedNotice(null);
+    setShowFullPlan(false);
+    setSavedBanner(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[#141A15] flex flex-col overflow-hidden font-sans">
+      {/* Camera / Leaf Preview Area (Top Half matching Screen 3) */}
+      <div className="relative flex-1 min-h-[42vh] flex items-center justify-center overflow-hidden bg-[#1D281F]">
+        {previewDataUrl ? (
+          <img
+            src={previewDataUrl}
+            alt="Captured tea leaf"
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        ) : cameraActive ? (
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        ) : (
+          <div className="relative z-10 text-center px-6 space-y-3 max-w-xs">
+            <div className="w-16 h-16 rounded-2xl bg-white/10 text-white flex items-center justify-center mx-auto border border-white/15">
+              <Camera size={28} />
+            </div>
+            <p className="text-sm font-semibold text-white">ChaiQ Crop Health Scanner</p>
+            <p className="text-xs text-white/75 leading-relaxed">
+              {cameraError || 'Position an affected tea leaf clearly in natural daylight.'}
+            </p>
+            {cameraError && (
+              <button
+                type="button"
+                onClick={() => setCameraRetryNonce((n) => n + 1)}
+                className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw size={13} />
+                <span>Retry Camera</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="absolute inset-0 bg-black/25 pointer-events-none" />
+
+        {/* Top Bar Controls */}
+        <div className="absolute top-4 left-4 right-4 z-20 flex items-center justify-between">
+          <button
+            type="button"
+            aria-label="Close scanner"
+            onClick={onClose}
+            className="w-11 h-11 rounded-full bg-black/50 text-white flex items-center justify-center border border-white/20 hover:bg-black/70 cursor-pointer"
+          >
+            <X size={20} />
+          </button>
+
+          {!isOnline && (
+            <span className="px-3 py-1 rounded-full bg-amber-900/85 text-amber-100 text-xs font-semibold inline-flex items-center gap-1.5 border border-amber-400/30">
+              <WifiOff size={13} />
+              Offline Queue Ready
+            </span>
+          )}
+
+          <button
+            type="button"
+            aria-label="Toggle flash"
+            onClick={toggleTorch}
+            className={`w-11 h-11 rounded-full flex items-center justify-center border border-white/20 cursor-pointer ${
+              torchOn ? 'bg-amber-500 text-white' : 'bg-black/50 text-white hover:bg-black/70'
+            }`}
+          >
+            <Zap size={18} />
+          </button>
+        </div>
+
+        {/* Scan Reticle */}
+        <div className="relative z-10 w-52 h-52 sm:w-64 sm:h-64 pointer-events-none flex items-center justify-center">
+          <div className="absolute top-0 left-0 w-8 h-8 border-t-3 border-l-3 border-amber-400 rounded-tl-2xl" />
+          <div className="absolute top-0 right-0 w-8 h-8 border-t-3 border-r-3 border-amber-400 rounded-tr-2xl" />
+          <div className="absolute bottom-0 left-0 w-8 h-8 border-b-3 border-l-3 border-amber-400 rounded-bl-2xl" />
+          <div className="absolute bottom-0 right-0 w-8 h-8 border-b-3 border-r-3 border-amber-400 rounded-br-2xl" />
+
+          {isAnalyzing && (
+            <div className="absolute left-3 right-3 top-1/2 h-0.5 bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
+          )}
+        </div>
+
+        {/* Status Pill */}
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20">
+          <div className="px-4 py-1.5 rounded-full bg-black/70 text-white text-xs font-semibold border border-white/15 inline-flex items-center gap-2 whitespace-nowrap">
+            {isAnalyzing ? (
+              <>
+                <Loader2 size={13} className="animate-spin text-emerald-400" />
+                <span>Analyzing Leaf Structure...</span>
+              </>
+            ) : result ? (
+              <>
+                <CheckCircle2 size={13} className="text-emerald-400" />
+                <span>Observation Recorded</span>
+              </>
+            ) : (
+              <span>Center tea leaf inside frame</span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Sheet (Theme-aware surface in Light and Dark mode) */}
+      <div className="bg-surface text-text-primary rounded-t-3xl border-t border-border max-h-[58vh] overflow-y-auto px-5 pt-3 pb-6 space-y-4">
+        <div className="w-10 h-1 rounded-full bg-border mx-auto" />
+
+        {error && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 dark:bg-rose-950/50 dark:border-rose-800/70 dark:text-rose-200 text-xs font-semibold flex items-center gap-2">
+            <AlertCircle size={16} className="shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {queuedNotice && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 dark:bg-amber-950/50 dark:border-amber-800/70 dark:text-amber-200 text-xs font-medium space-y-2">
+            <p>{queuedNotice}</p>
+          </div>
+        )}
+
+        {pendingQueue.length > 0 && isOnline && !result && (
+          <div className="p-3 rounded-xl bg-accent border border-primary/20 flex items-center justify-between gap-3">
+            <p className="text-xs font-semibold text-primary tabular-nums">
+              {pendingQueue.length} offline observation(s) ready to sync
+            </p>
+            <Button size="sm" onClick={onSyncPending}>
+              <RefreshCw size={14} />
+              <span>Sync Now</span>
+            </Button>
+          </div>
+        )}
+
+        {!result ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-text-secondary">Farm</label>
+                <select
+                  value={selectedFarmId}
+                  onChange={(e) => {
+                    setSelectedFarmId(e.target.value);
+                    setSelectedPlotId('');
+                  }}
+                  className="w-full min-h-[42px] bg-background border border-border rounded-xl px-3 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+                >
+                  <option value="">General Farm Observation</option>
+                  {farms.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.district})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-text-secondary">Tea Block / Plot</label>
+                <select
+                  value={selectedPlotId}
+                  onChange={(e) => setSelectedPlotId(e.target.value)}
+                  disabled={availablePlots.length === 0}
+                  className="w-full min-h-[42px] bg-background border border-border rounded-xl px-3 text-sm text-text-primary disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                >
+                  <option value="">
+                    {availablePlots.length === 0 ? 'All Blocks / Unspecified' : 'Select Tea Plot'}
+                  </option>
+                  {availablePlots.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.teaVariety})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-text-secondary">Field Notes (Optional)</label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="e.g. Yellow blisters spotted after morning mist"
+                className="w-full min-h-[42px] bg-background border border-border rounded-xl px-3.5 text-sm text-text-primary placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              {cameraActive ? (
+                <Button
+                  size="lg"
+                  disabled={isAnalyzing}
+                  onClick={handleCaptureFromCamera}
+                >
+                  <Camera size={18} />
+                  <span>{isAnalyzing ? 'Analyzing...' : 'Capture Leaf'}</span>
+                </Button>
+              ) : (
+                <label className="min-h-[48px] px-4 py-2.5 rounded-xl bg-primary text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer hover:bg-primary-dark">
+                  <Camera size={18} />
+                  <span>{isAnalyzing ? 'Analyzing...' : 'Take Photo'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    disabled={isAnalyzing}
+                    onChange={handleFileInput}
+                  />
+                </label>
+              )}
+
+              <label className="min-h-[48px] px-4 py-2.5 rounded-xl border border-border bg-surface text-text-primary text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer hover:bg-surface-muted">
+                <Upload size={18} />
+                <span>Upload Gallery</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={isAnalyzing}
+                  onChange={handleFileInput}
+                />
+              </label>
+            </div>
+          </div>
+        ) : (
+          /* Diagnosis Result Sheet */
+          <div className="space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1.5">
+                <h2 className="text-xl font-bold text-text-primary tracking-tight">
+                  {result.diseaseName}
+                </h2>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-xs font-semibold tabular-nums">
+                  <CheckCircle2 size={14} />
+                  <span>{result.confidence}% Confidence</span>
+                </div>
+              </div>
+              <Badge variant={result.severity.toLowerCase() as any}>
+                {result.severity} Severity
+              </Badge>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-background border border-border p-3 space-y-1">
+                <p className="text-[11px] font-medium text-muted">Affected Area</p>
+                <p className="text-sm font-bold text-text-primary">
+                  {result.affectedArea || 'Leaves & Shoots'}
+                </p>
+              </div>
+              <div className="rounded-xl bg-background border border-border p-3 space-y-1">
+                <p className="text-[11px] font-medium text-muted">Cause</p>
+                <p className="text-sm font-bold text-text-primary">{result.cause || 'Agronomic'}</p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-sm font-bold text-text-primary">
+                  <Sprout size={16} className="text-primary" />
+                  <span>Recommended Action</span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label="Voice language"
+                    value={selectedLang}
+                    onChange={(e) => setSelectedLang(e.target.value as SupportedLanguage)}
+                    className="h-9 rounded-lg border border-border bg-background px-2 text-xs font-semibold text-text-primary"
+                  >
+                    {SUPPORTED_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.name}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleSpeak}
+                    disabled={isLoadingAudio}
+                    className="h-9 px-3 rounded-lg border border-border bg-surface hover:bg-surface-muted text-xs font-semibold text-primary inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {isLoadingAudio ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : isSpeaking ? (
+                      <Square size={12} />
+                    ) : (
+                      <Volume2 size={13} />
+                    )}
+                    <span>{isLoadingAudio ? 'Loading...' : isSpeaking ? 'Stop' : 'Listen'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-xs text-text-secondary leading-relaxed">
+                {result.recommendedAction ||
+                  result.treatmentSteps[0] ||
+                  'Inspect surrounding bushes and follow the treatment checklist.'}
+              </p>
+            </div>
+
+            {showFullPlan && (
+              <div className="rounded-xl bg-background border border-border p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold text-text-primary">Step-by-Step Treatment Plan</p>
+                  {result.followUpDate && (
+                    <span className="text-[11px] font-medium text-muted tabular-nums">
+                      Follow-up due {result.followUpDate}
+                    </span>
+                  )}
+                </div>
+                <ol className="space-y-1.5 text-xs text-text-secondary list-decimal pl-4">
+                  {result.treatmentSteps.map((step, i) => (
+                    <li key={i} className="leading-relaxed">
+                      {step}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+
+            {savedBanner && (
+              <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                <Languages size={13} />
+                <span>Saved to farm records. Follow-up check scheduled for {result.followUpDate}.</span>
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <Button variant="outline" size="lg" onClick={resetForNewScan}>
+                Scan Another
+              </Button>
+              <Button
+                size="lg"
+                onClick={() => (showFullPlan ? onClose() : setShowFullPlan(true))}
+              >
+                {showFullPlan ? 'Done' : 'Get Treatment Plan'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

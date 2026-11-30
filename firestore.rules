@@ -1,0 +1,462 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isPrimaryAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email == "anthonykuc8@gmail.com" &&
+             request.auth.token.email_verified == true;
+    }
+
+    function callerExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function callerData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isPrimaryAdmin() || (callerExists() && callerData().role == 'super_admin');
+    }
+
+    function isOrgAdmin(orgId) {
+      return orgId is string && orgId.size() > 0 && callerExists() &&
+             callerData().role == 'org_admin' &&
+             callerData().organisationId == orgId;
+    }
+
+    function isOrgStaff(orgId) {
+      return orgId is string && orgId.size() > 0 && callerExists() &&
+             callerData().organisationId == orgId &&
+             callerData().role in ['org_admin', 'field_officer'];
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() <= 200 && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // ===============================================================
+    // Domain Validation Blueprints
+    // ===============================================================
+
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100 &&
+             isValidEmail(data.email) &&
+             data.role in ['farmer', 'field_officer', 'org_admin', 'super_admin'] &&
+             isOptionalString(data, 'phone', 30) &&
+             isOptionalString(data, 'organisationId', 128) &&
+             isOptionalString(data, 'organisationName', 120) &&
+             isOptionalString(data, 'district', 80) &&
+             isOptionalString(data, 'subCounty', 80) &&
+             isOptionalString(data, 'location', 120) &&
+             (!('preferredLanguage' in data) || data.preferredLanguage in ['English', 'Luganda', 'Runyankore', 'Swahili']) &&
+             (!('subscription' in data) || data.subscription in ['Free', 'Premium']) &&
+             (!('farmHealth' in data) || (data.farmHealth is number && data.farmHealth >= 0 && data.farmHealth <= 100)) &&
+             (!('credits' in data) || (data.credits is number && data.credits >= 0)) &&
+             (!('status' in data) || data.status in ['active', 'suspended']);
+    }
+
+    function isValidOrganisation(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.type in ['Cooperative', 'Tea Estate', 'Extension NGO', 'Processor'] &&
+             data.district is string && data.district.size() >= 2 && data.district.size() <= 80 &&
+             isOptionalString(data, 'region', 80) &&
+             isOptionalString(data, 'contactEmail', 200) &&
+             isOptionalString(data, 'contactPhone', 30) &&
+             data.status in ['active', 'suspended'];
+    }
+
+    function isValidFarm(data) {
+      return data.farmerId is string && data.farmerId.size() > 0 && data.farmerId.size() <= 128 &&
+             isOptionalString(data, 'farmerName', 100) &&
+             isOptionalString(data, 'organisationId', 128) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.district is string && data.district.size() >= 2 && data.district.size() <= 80 &&
+             isOptionalString(data, 'subCounty', 80) &&
+             isOptionalString(data, 'parish', 80) &&
+             data.acreage is number && data.acreage > 0 && data.acreage <= 50000 &&
+             (!('elevationMeters' in data) || (data.elevationMeters is number && data.elevationMeters >= 0 && data.elevationMeters <= 5000)) &&
+             (!('soilMoisture' in data) || (data.soilMoisture is number && data.soilMoisture >= 0 && data.soilMoisture <= 100)) &&
+             (!('soilPh' in data) || (data.soilPh is number && data.soilPh >= 0 && data.soilPh <= 14)) &&
+             (!('nitrogenLevel' in data) || data.nitrogenLevel in ['Low', 'Good', 'Optimal']) &&
+             (!('healthScore' in data) || (data.healthScore is number && data.healthScore >= 0 && data.healthScore <= 100));
+    }
+
+    function isValidPlot(data) {
+      return data.farmId is string && data.farmId.size() > 0 && data.farmId.size() <= 128 &&
+             data.farmerId is string && data.farmerId.size() > 0 && data.farmerId.size() <= 128 &&
+             isOptionalString(data, 'organisationId', 128) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.teaVariety is string && data.teaVariety.size() >= 1 && data.teaVariety.size() <= 80 &&
+             data.areaAcres is number && data.areaAcres > 0 && data.areaAcres <= 10000 &&
+             isOptionalString(data, 'growthStage', 80) &&
+             (!('healthScore' in data) || (data.healthScore is number && data.healthScore >= 0 && data.healthScore <= 100));
+    }
+
+    function isValidObservation(data) {
+      return data.farmerId is string && data.farmerId.size() > 0 && data.farmerId.size() <= 128 &&
+             isOptionalString(data, 'farmerName', 100) &&
+             isOptionalString(data, 'farmId', 128) &&
+             isOptionalString(data, 'farmName', 120) &&
+             isOptionalString(data, 'plotId', 128) &&
+             isOptionalString(data, 'plotName', 100) &&
+             isOptionalString(data, 'organisationId', 128) &&
+             isOptionalString(data, 'district', 80) &&
+             isOptionalString(data, 'clientOfflineId', 128) &&
+             data.diseaseName is string && data.diseaseName.size() > 0 && data.diseaseName.size() <= 120 &&
+             isOptionalString(data, 'affectedArea', 100) &&
+             isOptionalString(data, 'cause', 100) &&
+             data.confidence is number && data.confidence >= 0 && data.confidence <= 100 &&
+             data.severity in ['Low', 'Medium', 'High'] &&
+             data.treatmentSteps is list && data.treatmentSteps.size() <= 12 &&
+             (data.treatmentSteps.size() == 0 || data.treatmentSteps[0] is string) &&
+             isOptionalString(data, 'notes', 1000) &&
+             isOptionalString(data, 'imageDataUrl', 350000) &&
+             data.status in ['Open', 'In Treatment', 'Follow-up Due', 'Resolved', 'Escalated'] &&
+             isOptionalString(data, 'followUpDate', 40);
+    }
+
+    function isValidLegacyDiagnosis(data) {
+      return data.uid == request.auth.uid &&
+             data.diseaseName is string && data.diseaseName.size() > 0 && data.diseaseName.size() <= 120 &&
+             data.confidence is number && data.confidence >= 0 && data.confidence <= 100 &&
+             data.severity in ['Low', 'Medium', 'High'] &&
+             data.treatmentSteps is list && data.treatmentSteps.size() <= 12 &&
+             isOptionalString(data, 'imageUrl', 500);
+    }
+
+    function isValidCropCase(data) {
+      return data.organisationId is string && data.organisationId.size() > 0 && data.organisationId.size() <= 128 &&
+             data.farmerId is string && data.farmerId.size() > 0 && data.farmerId.size() <= 128 &&
+             isOptionalString(data, 'observationId', 128) &&
+             isOptionalString(data, 'farmerName', 100) &&
+             isOptionalString(data, 'farmId', 128) &&
+             isOptionalString(data, 'farmName', 120) &&
+             isOptionalString(data, 'district', 80) &&
+             data.diseaseName is string && data.diseaseName.size() > 0 && data.diseaseName.size() <= 120 &&
+             data.severity in ['Low', 'Medium', 'High'] &&
+             isOptionalString(data, 'assignedOfficerId', 128) &&
+             isOptionalString(data, 'assignedOfficerName', 100) &&
+             data.status in ['Open', 'Assigned', 'Monitoring', 'Resolved', 'Escalated'] &&
+             isOptionalString(data, 'agronomicNotes', 1500);
+    }
+
+    function isValidFieldVisit(data) {
+      return data.organisationId is string && data.organisationId.size() > 0 && data.organisationId.size() <= 128 &&
+             data.officerId is string && data.officerId.size() > 0 && data.officerId.size() <= 128 &&
+             isOptionalString(data, 'officerName', 100) &&
+             data.farmerId is string && data.farmerId.size() > 0 && data.farmerId.size() <= 128 &&
+             isOptionalString(data, 'farmerName', 100) &&
+             data.farmId is string && data.farmId.size() > 0 && data.farmId.size() <= 128 &&
+             isOptionalString(data, 'farmName', 120) &&
+             isOptionalString(data, 'caseId', 128) &&
+             data.visitDate is string && data.visitDate.size() > 0 && data.visitDate.size() <= 40 &&
+             data.findings is string && data.findings.size() > 0 && data.findings.size() <= 1500 &&
+             data.recommendations is string && data.recommendations.size() > 0 && data.recommendations.size() <= 1500 &&
+             (!('followUpRequired' in data) || data.followUpRequired is bool);
+    }
+
+    function isValidFollowUp(data) {
+      return data.observationId is string && data.observationId.size() > 0 && data.observationId.size() <= 128 &&
+             data.farmerId is string && data.farmerId.size() > 0 && data.farmerId.size() <= 128 &&
+             isOptionalString(data, 'farmerName', 100) &&
+             isOptionalString(data, 'organisationId', 128) &&
+             isOptionalString(data, 'diseaseName', 120) &&
+             data.dueDate is string && data.dueDate.size() > 0 && data.dueDate.size() <= 40 &&
+             data.outcome in ['Pending', 'Improving', 'Resolved', 'Worsened', 'Escalated'] &&
+             isOptionalString(data, 'notes', 1000) &&
+             isOptionalString(data, 'updatedBy', 128);
+    }
+
+    function isValidAlert(data) {
+      return data.title is string && data.title.size() > 0 && data.title.size() <= 140 &&
+             data.message is string && data.message.size() > 0 && data.message.size() <= 1000 &&
+             data.type in ['warning', 'info', 'danger'] &&
+             (!('category' in data) || data.category in ['Pest', 'Disease', 'Weather', 'Advisory']) &&
+             isOptionalString(data, 'region', 100) &&
+             isOptionalString(data, 'organisationId', 128);
+    }
+
+    function isValidListing(data) {
+      return data.uid == request.auth.uid &&
+             data.authorName is string && data.authorName.size() > 0 && data.authorName.size() <= 100 &&
+             isOptionalString(data, 'district', 80) &&
+             data.title is string && data.title.size() >= 3 && data.title.size() <= 100 &&
+             data.description is string && data.description.size() >= 10 && data.description.size() <= 1000 &&
+             data.price is number && data.price >= 0 &&
+             (!('currency' in data) || data.currency in ['UGX', 'USD', 'KSh']) &&
+             data.category in ['Leaves', 'Equipment', 'Services', 'Inputs', 'Other'] &&
+             data.status in ['Available', 'Sold'] &&
+             isOptionalString(data, 'imageUrl', 500);
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorId == request.auth.uid &&
+             isOptionalString(data, 'actorEmail', 200) &&
+             isOptionalString(data, 'actorRole', 40) &&
+             isOptionalString(data, 'organisationId', 128) &&
+             data.action is string && data.action.size() > 0 && data.action.size() <= 120 &&
+             data.entityType is string && data.entityType.size() > 0 && data.entityType.size() <= 60 &&
+             isOptionalString(data, 'entityId', 128) &&
+             isOptionalString(data, 'details', 1000);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (
+        isOwner(uid) ||
+        isSuperAdmin() ||
+        (existing().organisationId != null && isOrgStaff(existing().organisationId))
+      );
+      allow list: if isSuperAdmin() || (
+        isSignedIn() &&
+        resource.data.organisationId != null &&
+        isOrgStaff(resource.data.organisationId)
+      );
+      allow create: if isValidId(uid) && isOwner(uid) && isValidUserProfile(incoming()) && (
+        isPrimaryAdmin() ||
+        (incoming().role == 'farmer' && (!('organisationId' in incoming()) || incoming().organisationId == ''))
+      );
+      allow update: if isValidId(uid) && isValidUserProfile(incoming()) &&
+                    incoming().uid == existing().uid && (
+        isSuperAdmin() ||
+        (isOwner(uid) &&
+          incoming().role == existing().role &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'phone', 'district', 'subCounty', 'location',
+            'preferredLanguage', 'organisationId', 'organisationName', 'updatedAt', 'farmHealth'
+          ]) &&
+          (incoming().organisationId == existing().organisationId || existing().role == 'farmer')
+        ) ||
+        (existing().organisationId != null && isOrgAdmin(existing().organisationId) &&
+          incoming().role in ['farmer', 'field_officer'] &&
+          incoming().organisationId == existing().organisationId)
+      );
+
+      match /diagnoses/{diagnosisId} {
+        allow read: if isValidId(uid) && (isOwner(uid) || isSuperAdmin());
+        allow create: if isValidId(uid) && isValidId(diagnosisId) && isOwner(uid) && isValidLegacyDiagnosis(incoming());
+        allow update: if false;
+        allow delete: if isValidId(uid) && isValidId(diagnosisId) && isOwner(uid);
+      }
+    }
+
+    match /organisations/{orgId} {
+      allow get: if isValidId(orgId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(orgId) && isSuperAdmin() && isValidOrganisation(incoming());
+      allow update: if isValidId(orgId) && isValidOrganisation(incoming()) && (isSuperAdmin() || isOrgAdmin(orgId));
+      allow delete: if isValidId(orgId) && isSuperAdmin();
+    }
+
+    match /farms/{farmId} {
+      allow get: if isValidId(farmId) && (
+        isOwner(existing().farmerId) ||
+        isSuperAdmin() ||
+        (existing().organisationId != null && isOrgStaff(existing().organisationId))
+      );
+      allow list: if isSignedIn() && (
+        resource.data.farmerId == request.auth.uid ||
+        isSuperAdmin() ||
+        (resource.data.organisationId != null && isOrgStaff(resource.data.organisationId))
+      );
+      allow create: if isValidId(farmId) && isSignedIn() && isValidFarm(incoming()) && (
+        incoming().farmerId == request.auth.uid ||
+        isSuperAdmin() ||
+        (incoming().organisationId != null && isOrgStaff(incoming().organisationId))
+      );
+      allow update: if isValidId(farmId) && isValidFarm(incoming()) &&
+                    incoming().farmerId == existing().farmerId && (
+        isOwner(existing().farmerId) ||
+        isSuperAdmin() ||
+        (existing().organisationId != null && isOrgStaff(existing().organisationId))
+      );
+      allow delete: if isValidId(farmId) && (isOwner(existing().farmerId) || isSuperAdmin());
+
+      match /plots/{plotId} {
+        allow read: if isValidId(farmId) && isSignedIn() && (
+          get(/databases/$(database)/documents/farms/$(farmId)).data.farmerId == request.auth.uid ||
+          isSuperAdmin() ||
+          (get(/databases/$(database)/documents/farms/$(farmId)).data.organisationId != null &&
+           isOrgStaff(get(/databases/$(database)/documents/farms/$(farmId)).data.organisationId))
+        );
+        allow create: if isValidId(farmId) && isValidId(plotId) && isSignedIn() && isValidPlot(incoming()) &&
+                      incoming().farmId == farmId && (
+          get(/databases/$(database)/documents/farms/$(farmId)).data.farmerId == request.auth.uid ||
+          isSuperAdmin() ||
+          (get(/databases/$(database)/documents/farms/$(farmId)).data.organisationId != null &&
+           isOrgStaff(get(/databases/$(database)/documents/farms/$(farmId)).data.organisationId))
+        );
+        allow update: if isValidId(farmId) && isValidId(plotId) && isValidPlot(incoming()) &&
+                      incoming().farmId == farmId && incoming().farmerId == existing().farmerId && (
+          isOwner(existing().farmerId) ||
+          isSuperAdmin() ||
+          (existing().organisationId != null && isOrgStaff(existing().organisationId))
+        );
+        allow delete: if isValidId(farmId) && isValidId(plotId) && (isOwner(existing().farmerId) || isSuperAdmin());
+      }
+    }
+
+    match /observations/{obsId} {
+      allow get: if isValidId(obsId) && (
+        isOwner(existing().farmerId) ||
+        isSuperAdmin() ||
+        (existing().organisationId != null && isOrgStaff(existing().organisationId))
+      );
+      allow list: if isSignedIn() && (
+        resource.data.farmerId == request.auth.uid ||
+        isSuperAdmin() ||
+        (resource.data.organisationId != null && isOrgStaff(resource.data.organisationId))
+      );
+      allow create: if isValidId(obsId) && isSignedIn() && isValidObservation(incoming()) && (
+        incoming().farmerId == request.auth.uid ||
+        isSuperAdmin() ||
+        (incoming().organisationId != null && isOrgStaff(incoming().organisationId))
+      );
+      allow update: if isValidId(obsId) && isValidObservation(incoming()) &&
+                    incoming().farmerId == existing().farmerId && (
+        isOwner(existing().farmerId) ||
+        isSuperAdmin() ||
+        (existing().organisationId != null && isOrgStaff(existing().organisationId))
+      );
+      allow delete: if isValidId(obsId) && (isOwner(existing().farmerId) || isSuperAdmin());
+    }
+
+    match /cases/{caseId} {
+      allow get: if isValidId(caseId) && (
+        isOwner(existing().farmerId) ||
+        isSuperAdmin() ||
+        isOrgStaff(existing().organisationId)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.farmerId == request.auth.uid ||
+        isSuperAdmin() ||
+        isOrgStaff(resource.data.organisationId)
+      );
+      allow create: if isValidId(caseId) && isSignedIn() && isValidCropCase(incoming()) && (
+        incoming().farmerId == request.auth.uid ||
+        isSuperAdmin() ||
+        isOrgStaff(incoming().organisationId)
+      );
+      allow update: if isValidId(caseId) && isValidCropCase(incoming()) && (
+        isSuperAdmin() ||
+        isOrgStaff(existing().organisationId)
+      );
+      allow delete: if isValidId(caseId) && (isSuperAdmin() || isOrgAdmin(existing().organisationId));
+    }
+
+    match /fieldVisits/{visitId} {
+      allow get: if isValidId(visitId) && (
+        isOwner(existing().farmerId) ||
+        isSuperAdmin() ||
+        isOrgStaff(existing().organisationId)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.farmerId == request.auth.uid ||
+        isSuperAdmin() ||
+        isOrgStaff(resource.data.organisationId)
+      );
+      allow create: if isValidId(visitId) && isSignedIn() && isValidFieldVisit(incoming()) && (
+        isSuperAdmin() ||
+        isOrgStaff(incoming().organisationId)
+      );
+      allow update: if isValidId(visitId) && isValidFieldVisit(incoming()) && (
+        isSuperAdmin() ||
+        isOrgStaff(existing().organisationId)
+      );
+      allow delete: if isValidId(visitId) && (isSuperAdmin() || isOrgAdmin(existing().organisationId));
+    }
+
+    match /followUps/{followUpId} {
+      allow get: if isValidId(followUpId) && (
+        isOwner(existing().farmerId) ||
+        isSuperAdmin() ||
+        (existing().organisationId != null && isOrgStaff(existing().organisationId))
+      );
+      allow list: if isSignedIn() && (
+        resource.data.farmerId == request.auth.uid ||
+        isSuperAdmin() ||
+        (resource.data.organisationId != null && isOrgStaff(resource.data.organisationId))
+      );
+      allow create: if isValidId(followUpId) && isSignedIn() && isValidFollowUp(incoming()) && (
+        incoming().farmerId == request.auth.uid ||
+        isSuperAdmin() ||
+        (incoming().organisationId != null && isOrgStaff(incoming().organisationId))
+      );
+      allow update: if isValidId(followUpId) && isValidFollowUp(incoming()) && (
+        isOwner(existing().farmerId) ||
+        isSuperAdmin() ||
+        (existing().organisationId != null && isOrgStaff(existing().organisationId))
+      );
+      allow delete: if isValidId(followUpId) && (isOwner(existing().farmerId) || isSuperAdmin());
+    }
+
+    match /alerts/{alertId} {
+      allow read: if isSignedIn();
+      allow create: if isValidId(alertId) && isValidAlert(incoming()) && (
+        isSuperAdmin() ||
+        (incoming().organisationId != null && isOrgAdmin(incoming().organisationId))
+      );
+      allow update: if isValidId(alertId) && isValidAlert(incoming()) && (
+        isSuperAdmin() ||
+        (existing().organisationId != null && isOrgAdmin(existing().organisationId))
+      );
+      allow delete: if isValidId(alertId) && (
+        isSuperAdmin() ||
+        (existing().organisationId != null && isOrgAdmin(existing().organisationId))
+      );
+    }
+
+    match /listings/{listingId} {
+      allow read: if isSignedIn();
+      allow create: if isValidId(listingId) && isSignedIn() && isValidListing(incoming());
+      allow update: if isValidId(listingId) && isSignedIn() && isOwner(existing().uid) && isValidListing(incoming());
+      allow delete: if isValidId(listingId) && (isOwner(existing().uid) || isSuperAdmin());
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(logId) && isSignedIn() && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

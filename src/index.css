@@ -1,0 +1,103 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #FFFFFF;
+  --bg-surface: #F4F5F2;
+  --bg-surface-muted: #EAECE7;
+  --border-subtle: rgba(20, 22, 21, 0.08);
+  --brand-primary: #226A37;
+  --brand-primary-dark: #184E28;
+  --brand-secondary: #5D9C59;
+  --brand-accent: #E9F3EC;
+  --brand-lime: #BCE836;
+  --brand-lime-hover: #AEDB28;
+  --bg-insight: #141615;
+  --text-main: #141615;
+  --text-body: #4A4E4B;
+  --text-muted: #747975;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-canvas: #0B0D0C;
+  --bg-surface: #161917;
+  --bg-surface-muted: #1F2421;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --brand-primary: #4BB567;
+  --brand-primary-dark: #379450;
+  --brand-secondary: #6FB96A;
+  --brand-accent: #182C1E;
+  --brand-lime: #BCE836;
+  --brand-lime-hover: #C8F14B;
+  --bg-insight: #181C1A;
+  --text-main: #F4F6F4;
+  --text-body: #B8BEB9;
+  --text-muted: #88908A;
+}
+
+@theme inline {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-background: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-surface-muted: var(--bg-surface-muted);
+  --color-border: var(--border-subtle);
+  --color-primary: var(--brand-primary);
+  --color-primary-dark: var(--brand-primary-dark);
+  --color-secondary: var(--brand-secondary);
+  --color-accent: var(--brand-accent);
+  --color-lime: var(--brand-lime);
+  --color-lime-hover: var(--brand-lime-hover);
+  --color-dark-card: var(--bg-insight);
+  --color-danger: #DC2626;
+  --color-warning: #D97706;
+  --color-success: #16A34A;
+  --color-text-primary: var(--text-main);
+  --color-text-secondary: var(--text-body);
+  --color-muted: var(--text-muted);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
+  }
+
+  body {
+    @apply bg-background text-text-primary antialiased selection:bg-primary/15 selection:text-primary transition-colors duration-150;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    @apply font-sans tracking-tight;
+    text-wrap: balance;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
