@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  signInAnonymously,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
@@ -97,6 +98,7 @@ export async function testConnection() {
 }
 
 export {
+  signInAnonymously,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
