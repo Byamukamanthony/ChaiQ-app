@@ -69,6 +69,7 @@ import {
   orderBy,
   query,
   setDoc,
+  signInAnonymously,
   signInWithPopup,
   signInWithRedirect,
   testConnection,
@@ -359,14 +360,23 @@ function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       setUser(currentUser);
-      setLoading(false);
 
       if (!currentUser) {
         setProfile(null);
         setProfileLoading(false);
+        try {
+          // Create a persistent, private anonymous session so farmers enter directly
+          // without a sign-in screen. Firestore still receives an authenticated UID.
+          await signInAnonymously(auth);
+        } catch (err: any) {
+          console.error('Unable to start anonymous ChaiQ session:', err);
+          setError(err?.message || 'Unable to start ChaiQ. Check your connection and try again.');
+          setLoading(false);
+        }
         return;
       }
 
+      setLoading(false);
       setProfileLoading(true);
       const profileRef = doc(db, 'users', currentUser.uid);
 
@@ -2026,7 +2036,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
 function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, profile, setProfile, loading, profileLoading, isOnline, syncOfflineQueue } =
+  const { user, profile, setProfile, loading, profileLoading, error, isOnline, syncOfflineQueue } =
     useAuth();
   const { farms, plotsByFarm, observations, followUps, alerts, organisations } = useFarmData();
 
@@ -2047,7 +2057,17 @@ function AppShell() {
   }
 
   if (!user) {
-    return <LoginPage />;
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center p-6 text-center">
+        <Card className="p-6 max-w-sm space-y-3">
+          <p className="text-sm font-bold text-text-primary">ChaiQ Could Not Start</p>
+          <p className="text-xs text-muted">{error || 'A secure session could not be created.'}</p>
+          <Button size="sm" onClick={() => window.location.reload()}>
+            Retry
+          </Button>
+        </Card>
+      </div>
+    );
   }
 
   if (!profile) {
