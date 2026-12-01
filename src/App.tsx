@@ -880,10 +880,8 @@ function LoginPage() {
 
 function HomePage({
   onOpenScan,
-  onOpenSoilReadings,
 }: {
   onOpenScan: () => void;
-  onOpenSoilReadings: () => void;
 }) {
   const navigate = useNavigate();
   const {
@@ -991,8 +989,8 @@ function HomePage({
         </div>
         <button
           type="button"
-          onClick={() => navigate('/farms')}
-          aria-label="Farmer profile and farms"
+          onClick={() => navigate('/settings')}
+          aria-label="Account settings"
           className="w-11 h-11 rounded-full bg-accent border border-primary/20 text-primary font-bold text-sm flex items-center justify-center shrink-0 hover:bg-primary/15 active:scale-95 transition-all cursor-pointer"
         >
           {initials || <UserIcon size={18} />}
@@ -1001,14 +999,6 @@ function HomePage({
 
       {/* Mobile App Quick-Launch Rail */}
       <div className="flex gap-2 overflow-x-auto no-scrollbar md:hidden pb-0.5">
-        <button
-          type="button"
-          onClick={() => navigate('/farms')}
-          className="min-h-[40px] px-3.5 rounded-xl bg-surface border border-border text-xs font-semibold text-text-primary inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform cursor-pointer"
-        >
-          <Sprout size={14} className="text-primary" />
-          <span>My Farms ({farms.length})</span>
-        </button>
         <button
           type="button"
           onClick={() => navigate('/marketplace')}
@@ -1103,17 +1093,11 @@ function HomePage({
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-text-primary">Field Status</h2>
-          <button
-            type="button"
-            onClick={onOpenSoilReadings}
-            className="text-xs font-semibold text-primary hover:underline cursor-pointer"
-          >
-            {primaryFarm ? 'Update Soil Readings' : 'Farms & Plots'}
-          </button>
+
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <Card onClick={onOpenSoilReadings} className="p-4 space-y-2">
+          <Card className="p-4 space-y-2">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
               <Droplets size={13} className="text-primary" />
               <span>Moisture</span>
@@ -1184,13 +1168,7 @@ function HomePage({
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-text-primary">Crop Health</h2>
-          <button
-            type="button"
-            onClick={() => navigate('/farms')}
-            className="text-xs font-semibold text-primary hover:underline cursor-pointer"
-          >
-            View All
-          </button>
+
         </div>
 
         {dataLoading ? (
@@ -1205,23 +1183,18 @@ function HomePage({
                 <Leaf size={20} />
               </div>
               <div>
-                <p className="text-sm font-bold text-text-primary">Register your first tea farm</p>
+                <p className="text-sm font-bold text-text-primary">No crop health records yet</p>
                 <p className="text-xs text-muted">
-                  Link your district, acreage, and tea clones to track plot health.
+                  Your crop health summaries will appear here after your first leaf scan.
                 </p>
               </div>
             </div>
-            <Button size="sm" onClick={() => navigate('/farms')}>
-              <Plus size={15} />
-              <span>Add Farm</span>
-            </Button>
           </Card>
         ) : (
           <div className="space-y-2.5">
             {cropHealthRows.slice(0, 4).map((row) => (
               <Card
                 key={row.id}
-                onClick={() => navigate('/farms')}
                 className="p-4 flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -1560,23 +1533,6 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
       <Card className="divide-y divide-border p-0 overflow-hidden">
         <button
           type="button"
-          onClick={() => navigate('/farms')}
-          className="w-full p-4 min-h-[56px] flex items-center justify-between hover:bg-surface-muted/60 text-left cursor-pointer transition-colors"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-accent text-primary flex items-center justify-center shrink-0">
-              <Sprout size={18} />
-            </div>
-            <div>
-              <p className="text-sm font-bold text-text-primary">My Farms & Plots</p>
-              <p className="text-xs text-muted">Manage tea estates, clonal plots, and soil readings</p>
-            </div>
-          </div>
-          <ChevronRight size={18} className="text-muted shrink-0" />
-        </button>
-
-        <button
-          type="button"
           onClick={() => navigate('/marketplace')}
           className="w-full p-4 min-h-[56px] flex items-center justify-between hover:bg-surface-muted/60 text-left cursor-pointer transition-colors"
         >
@@ -1888,11 +1844,6 @@ function AppShell() {
     setScanOpen(true);
   };
 
-  const openSoilReadings = () => {
-    if (farms.length > 0) setAutoOpenSoil(true);
-    navigate('/farms');
-  };
-
   const completeOnboarding = () => {
     localStorage.setItem('chaiq_onboarding_done', 'true');
     setShowOnboarding(false);
@@ -2107,7 +2058,6 @@ function AppShell() {
             element={
               <HomePage
                 onOpenScan={() => openScanner(null)}
-                onOpenSoilReadings={openSoilReadings}
               />
             }
           />
