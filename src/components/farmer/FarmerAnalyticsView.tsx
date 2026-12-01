@@ -1,15 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
-  AlertTriangle,
-  Bell,
   Calendar,
   CheckCircle2,
   ChevronRight,
   Sparkles,
 } from 'lucide-react';
 import {
-  AlertItem,
   CropObservation,
   Farm,
   FollowUpOutcome,
@@ -25,9 +22,7 @@ interface FarmerAnalyticsViewProps {
   farms?: Farm[];
   observations: CropObservation[];
   followUps: FollowUpRecord[];
-  alerts: AlertItem[];
   onOpenObservation: (obs: CropObservation) => void;
-  onNavigateAlerts: () => void;
   onNavigateEditSoil?: () => void;
   onStartScan: () => void;
 }
@@ -36,9 +31,7 @@ export default function FarmerAnalyticsView({
   farms = [],
   observations,
   followUps,
-  alerts,
   onOpenObservation,
-  onNavigateAlerts,
   onNavigateEditSoil,
   onStartScan,
 }: FarmerAnalyticsViewProps) {
@@ -106,7 +99,6 @@ export default function FarmerAnalyticsView({
     return `${pathD} L ${last.x} 106 L ${first.x} 106 Z`;
   }, [pathD, chartPoints]);
 
-  const topAlert = alerts[0];
   const filteredObservations = observations.filter(
     (o) => historyFilter === 'All' || o.severity === historyFilter
   );
@@ -160,17 +152,7 @@ export default function FarmerAnalyticsView({
           <p className="text-xs font-medium text-muted">Field Analytics</p>
           <h1 className="text-2xl font-bold text-text-primary tracking-tight">Crop Health</h1>
         </div>
-        <button
-          type="button"
-          aria-label="View alerts"
-          onClick={onNavigateAlerts}
-          className="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center text-text-primary hover:bg-surface-muted relative cursor-pointer"
-        >
-          <Bell size={19} />
-          {alerts.length > 0 && (
-            <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-danger" />
-          )}
-        </button>
+
       </div>
 
       {/* Canopy Health Trend Card */}
@@ -231,31 +213,6 @@ export default function FarmerAnalyticsView({
           </div>
         </div>
       </Card>
-
-      {/* Pest Risk Alert Banner */}
-      <div className="rounded-[24px] bg-amber-500/10 dark:bg-amber-950/35 p-5 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[#B45309] dark:text-amber-300">
-            <AlertTriangle size={17} className="shrink-0" />
-            <span className="text-sm font-bold">
-              {topAlert?.title || 'Regional Pest & Blister Blight Watch'}
-            </span>
-          </div>
-          <Badge variant="warning">Moderate</Badge>
-        </div>
-        <p className="text-xs text-[#78350F] dark:text-amber-200/90 leading-relaxed">
-          {topAlert?.message ||
-            'Morning mist and elevated canopy humidity across Uganda tea ridges can favor Blister Blight on young shoots.'}
-        </p>
-        <button
-          type="button"
-          onClick={onNavigateAlerts}
-          className="text-xs font-semibold text-[#B45309] dark:text-amber-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
-        >
-          <span>View All Alerts</span>
-          <ChevronRight size={14} />
-        </button>
-      </div>
 
       {/* Soil Composition 3-column card */}
       <Card className="p-5 space-y-3">
