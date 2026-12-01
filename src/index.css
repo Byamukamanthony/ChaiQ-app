@@ -21,17 +21,17 @@
 
 .dark {
   color-scheme: dark;
-  --bg-canvas: #0B0D0C;
-  --bg-surface: #161917;
-  --bg-surface-muted: #1F2421;
-  --border-subtle: rgba(255, 255, 255, 0.09);
+  --bg-canvas: #050505;
+  --bg-surface: #0B0B0B;
+  --bg-surface-muted: #121212;
+  --border-subtle: rgba(255, 255, 255, 0.08);
   --brand-primary: #4BB567;
   --brand-primary-dark: #379450;
   --brand-secondary: #6FB96A;
   --brand-accent: #182C1E;
   --brand-lime: #BCE836;
   --brand-lime-hover: #C8F14B;
-  --bg-insight: #181C1A;
+  --bg-insight: #101010;
   --text-main: #F4F6F4;
   --text-body: #B8BEB9;
   --text-muted: #88908A;
