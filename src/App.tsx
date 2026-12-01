@@ -109,7 +109,6 @@ import Logo from './components/Logo';
 import Skeleton from './components/Skeleton';
 import Onboarding from './components/Onboarding';
 import Marketplace from './components/Marketplace';
-import FarmerFarmsView from './components/farmer/FarmerFarmsView';
 import FarmerAnalyticsView from './components/farmer/FarmerAnalyticsView';
 import ScanView from './components/farmer/ScanView';
 import OrganisationPortal from './components/org/OrganisationPortal';
@@ -223,7 +222,7 @@ function ThemeProvider({ children }: { children: ReactNode }) {
     root.classList.toggle('dark', resolvedTheme === 'dark');
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', resolvedTheme === 'dark' ? '#0D120F' : '#2A6F3B');
+      metaTheme.setAttribute('content', resolvedTheme === 'dark' ? '#050505' : '#2A6F3B');
     }
     try {
       localStorage.setItem('chaiq_theme', theme);
@@ -1276,248 +1275,6 @@ function HomePage({
   );
 }
 
-const alertSchema = z.object({
-  title: z.string().min(3, 'Title is required').max(140),
-  message: z.string().min(10, 'Message must be at least 10 characters').max(1000),
-  type: z.enum(['warning', 'info', 'danger']),
-  category: z.enum(['Pest', 'Disease', 'Weather', 'Advisory']),
-  region: z.string().min(2).max(100),
-});
-
-function AlertsPage() {
-  const { profile, addToast } = useAuth();
-  const { alerts } = useFarmData();
-  const [categoryFilter, setCategoryFilter] = useState<'All' | 'Pest' | 'Disease' | 'Weather' | 'Advisory'>('All');
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [form, setForm] = useState({
-    title: '',
-    message: '',
-    type: 'warning' as 'warning' | 'info' | 'danger',
-    category: 'Disease' as 'Pest' | 'Disease' | 'Weather' | 'Advisory',
-    region: profile?.district || 'Kabarole',
-  });
-
-  const canPostAlert = profile?.role === 'org_admin' || profile?.role === 'super_admin';
-
-  const filteredAlerts = alerts.filter(
-    (a) => categoryFilter === 'All' || (a.category || 'Advisory') === categoryFilter
-  );
-
-  const handlePublishAlert = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!profile) return;
-    setSubmitting(true);
-    setFormError(null);
-    try {
-      const parsed = alertSchema.parse(form);
-      const payload: Record<string, any> = {
-        ...parsed,
-        createdAt: Timestamp.now(),
-      };
-      if (profile.organisationId) {
-        payload.organisationId = profile.organisationId;
-      }
-      const docRef = await addDoc(collection(db, 'alerts'), payload);
-      await logAuditEvent({
-        action: 'PUBLISH_ALERT',
-        entityType: 'alert',
-        entityId: docRef.id,
-        organisationId: profile.organisationId || undefined,
-        actorRole: profile.role,
-        details: `Published ${parsed.category} alert for ${parsed.region}`,
-      });
-      setShowCreateModal(false);
-      setForm({
-        title: '',
-        message: '',
-        type: 'warning',
-        category: 'Disease',
-        region: profile.district || 'Kabarole',
-      });
-      addToast('Alert Published', 'Farmers in the selected district can now view this advisory.', 'success');
-    } catch (err: any) {
-      if (err instanceof z.ZodError) {
-        setFormError(err.issues[0].message);
-      } else {
-        setFormError(err?.message || 'Unable to publish alert.');
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="space-y-5 pb-24 md:pb-10 font-sans">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-muted">District & Agronomy Bulletins</p>
-          <h1 className="text-2xl font-bold text-text-primary tracking-tight">Alerts & Advisories</h1>
-        </div>
-        {canPostAlert && (
-          <Button size="sm" onClick={() => setShowCreateModal(true)}>
-            <Plus size={16} />
-            <span>Post Advisory</span>
-          </Button>
-        )}
-      </div>
-
-      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-        {(['All', 'Pest', 'Disease', 'Weather', 'Advisory'] as const).map((cat) => (
-          <Chip key={cat} active={categoryFilter === cat} onClick={() => setCategoryFilter(cat)}>
-            {cat}
-          </Chip>
-        ))}
-      </div>
-
-      {filteredAlerts.length === 0 ? (
-        <Card className="p-8 text-center space-y-2">
-          <Bell size={26} className="text-muted mx-auto" />
-          <p className="text-sm font-bold text-text-primary">No active alerts in this category</p>
-          <p className="text-xs text-muted">
-            Regional disease, pest, and weather advisories from extension teams appear here.
-          </p>
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {filteredAlerts.map((alert) => {
-            const dt =
-              alert.createdAt && typeof alert.createdAt.toDate === 'function'
-                ? alert.createdAt.toDate().toLocaleDateString('en-GB', {
-                    day: 'numeric',
-                    month: 'short',
-                  })
-                : 'Recent';
-            return (
-              <Card key={alert.id} className="p-4 space-y-2">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle
-                      size={17}
-                      className={
-                        alert.type === 'danger'
-                          ? 'text-danger'
-                          : alert.type === 'warning'
-                          ? 'text-warning'
-                          : 'text-primary'
-                      }
-                    />
-                    <h3 className="text-sm font-bold text-text-primary">{alert.title}</h3>
-                  </div>
-                  <Badge
-                    variant={
-                      alert.type === 'danger'
-                        ? 'danger'
-                        : alert.type === 'warning'
-                        ? 'warning'
-                        : 'info'
-                    }
-                  >
-                    {alert.category || alert.type}
-                  </Badge>
-                </div>
-                <p className="text-xs text-text-secondary leading-relaxed">{alert.message}</p>
-                <div className="flex items-center justify-between text-[11px] text-muted pt-1">
-                  <span>{alert.region || 'Uganda'}</span>
-                  <span className="tabular-nums">{dt}</span>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
-
-      {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-[2px]">
-          <div className="bg-surface border border-border rounded-t-3xl sm:rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl">
-            <div className="w-10 h-1 rounded-full bg-border mx-auto sm:hidden" />
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-text-primary">Publish Regional Advisory</h3>
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(false)}
-                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-surface-muted text-muted cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <form onSubmit={handlePublishAlert} className="space-y-3.5">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-text-secondary">Title</label>
-                <input
-                  required
-                  type="text"
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                  placeholder="e.g. Blister Blight Watch — Kabarole Highlands"
-                  className="w-full min-h-[42px] bg-surface border border-border rounded-xl px-3.5 text-sm text-text-primary placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
-                />
-              </div>
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-text-secondary">Category</label>
-                  <select
-                    value={form.category}
-                    onChange={(e) => setForm({ ...form, category: e.target.value as any })}
-                    className="w-full min-h-[42px] bg-surface border border-border rounded-xl px-2.5 text-xs font-semibold text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
-                  >
-                    <option value="Disease">Disease</option>
-                    <option value="Pest">Pest</option>
-                    <option value="Weather">Weather</option>
-                    <option value="Advisory">Advisory</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-text-secondary">Severity</label>
-                  <select
-                    value={form.type}
-                    onChange={(e) => setForm({ ...form, type: e.target.value as any })}
-                    className="w-full min-h-[42px] bg-surface border border-border rounded-xl px-2.5 text-xs font-semibold text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
-                  >
-                    <option value="info">Info</option>
-                    <option value="warning">Warning</option>
-                    <option value="danger">Urgent</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-text-secondary">District</label>
-                  <select
-                    value={form.region}
-                    onChange={(e) => setForm({ ...form, region: e.target.value })}
-                    className="w-full min-h-[42px] bg-surface border border-border rounded-xl px-2.5 text-xs font-semibold text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
-                  >
-                    {UGANDA_TEA_DISTRICTS.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-text-secondary">Advisory Message</label>
-                <textarea
-                  required
-                  rows={3}
-                  value={form.message}
-                  onChange={(e) => setForm({ ...form, message: e.target.value })}
-                  placeholder="Provide practical guidance for farmers..."
-                  className="w-full bg-surface border border-border rounded-xl p-3 text-sm text-text-primary placeholder:text-muted resize-none focus:outline-none focus:ring-2 focus:ring-primary/30"
-                />
-              </div>
-              {formError && <p className="text-xs font-semibold text-danger">{formError}</p>}
-              <Button type="submit" fullWidth disabled={submitting}>
-                {submitting ? 'Publishing...' : 'Publish Alert'}
-              </Button>
-            </form>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 const settingsProfileSchema = z.object({
   displayName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(100),
   phone: z.string().trim().max(30).optional(),
@@ -2064,7 +1821,6 @@ function AppShell() {
   );
   const [scanOpen, setScanOpen] = useState(false);
   const [scanFarmId, setScanFarmId] = useState<string | null>(null);
-  const [autoOpenSoil, setAutoOpenSoil] = useState(false);
   const [selectedObservation, setSelectedObservation] = useState<CropObservation | null>(null);
 
   if (loading || (user && profileLoading && !profile)) {
@@ -2117,9 +1873,7 @@ function AppShell() {
 
   const mobileRouteTitle = (() => {
     if (location.pathname.startsWith('/analytics')) return 'Crop Health';
-    if (location.pathname.startsWith('/farms')) return 'My Farms & Plots';
     if (location.pathname.startsWith('/marketplace')) return 'Tea Marketplace';
-    if (location.pathname.startsWith('/alerts')) return 'Alerts & Advisories';
     if (location.pathname.startsWith('/settings')) return 'Settings';
     if (location.pathname.startsWith('/org')) return 'Organisation';
     if (location.pathname.startsWith('/admin')) return 'Administration';
@@ -2183,14 +1937,12 @@ function AppShell() {
           <ThemeToggleButton className="w-9 h-9" />
           <button
             type="button"
-            onClick={() => navigate('/alerts')}
-            aria-label="Open Alerts"
-            className="relative w-9 h-9 rounded-xl bg-surface border border-border text-text-secondary hover:text-text-primary flex items-center justify-center cursor-pointer"
+            onClick={() => navigate('/marketplace')}
+            aria-label="Open Marketplace"
+            title="Marketplace"
+            className="w-9 h-9 rounded-xl bg-surface border border-border text-text-secondary hover:text-text-primary flex items-center justify-center cursor-pointer"
           >
-            <Bell size={16} />
-            {alerts.length > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-danger" />
-            )}
+            <ShoppingBag size={16} />
           </button>
         </div>
       </header>
@@ -2260,9 +2012,7 @@ function AppShell() {
               {[
                 { label: 'Home', path: '/' },
                 { label: 'Analytics', path: '/analytics' },
-                { label: 'Farms', path: '/farms' },
                 { label: 'Marketplace', path: '/marketplace' },
-                { label: 'Alerts', path: '/alerts' },
                 { label: 'Settings', path: '/settings' },
               ].map((item) => {
                 const active = location.pathname === item.path;
@@ -2367,35 +2117,18 @@ function AppShell() {
               <FarmerAnalyticsView
                 observations={observations}
                 followUps={followUps}
-                alerts={alerts}
                 farms={farms}
                 onOpenObservation={(obs) => openScanner(obs)}
-                onNavigateAlerts={() => navigate('/alerts')}
-                onNavigateEditSoil={openSoilReadings}
                 onStartScan={() => openScanner(null)}
               />
             }
           />
-          <Route
-            path="/farms"
-            element={
-              <FarmerFarmsView
-                profile={profile}
-                farms={farms}
-                plotsByFarm={plotsByFarm}
-                organisations={organisations}
-                onProfileUpdated={(updated) => setProfile(updated)}
-                onScanFarm={(farmId) => openScanner(null, farmId)}
-                autoOpenSoil={autoOpenSoil}
-                onSoilOpened={() => setAutoOpenSoil(false)}
-              />
-            }
-          />
+          <Route path="/farms" element={<Navigate to="/" replace />} />
           <Route
             path="/marketplace"
             element={<Marketplace defaultDistrict={profile.district || 'Kabarole'} />}
           />
-          <Route path="/alerts" element={<AlertsPage />} />
+          <Route path="/alerts" element={<Navigate to="/" replace />} />
           <Route
             path="/settings"
             element={
@@ -2472,7 +2205,7 @@ function AppShell() {
         </div>
 
         {[
-          { label: 'Alerts', path: '/alerts', icon: Bell },
+          { label: 'Marketplace', path: '/marketplace', icon: ShoppingBag },
           { label: 'Settings', path: '/settings', icon: SettingsIcon },
         ].map((item) => {
           const Icon = item.icon;
@@ -2488,9 +2221,6 @@ function AppShell() {
               )}
             >
               <Icon size={20} strokeWidth={active ? 2.4 : 1.9} />
-              {item.path === '/alerts' && alerts.length > 0 && (
-                <span className="absolute top-1.5 right-3.5 w-2 h-2 rounded-full bg-danger" />
-              )}
               <span className="text-[11px] font-semibold">{item.label}</span>
             </button>
           );
