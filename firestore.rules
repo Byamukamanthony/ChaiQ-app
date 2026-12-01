@@ -76,7 +76,9 @@ service cloud.firestore {
     function isValidUserProfile(data) {
       return data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100 &&
-             isValidEmail(data.email) &&
+             (isValidEmail(data.email) ||
+              (data.email == '' && isSignedIn() &&
+               request.auth.token.firebase.sign_in_provider == 'anonymous')) &&
              data.role in ['farmer', 'field_officer', 'org_admin', 'super_admin'] &&
              isOptionalString(data, 'phone', 30) &&
              isOptionalString(data, 'organisationId', 128) &&
