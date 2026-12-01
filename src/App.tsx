@@ -1855,7 +1855,7 @@ function AppShell() {
   const mobileRouteTitle = (() => {
     if (location.pathname.startsWith('/analytics')) return 'Crop Health';
     if (location.pathname.startsWith('/marketplace')) return 'Tea Marketplace';
-    if (location.pathname.startsWith('/settings')) return 'Settings';
+    if (location.pathname.startsWith('/settings')) return 'Profile';
     if (location.pathname.startsWith('/org')) return 'Organisation';
     if (location.pathname.startsWith('/admin')) return 'Administration';
     return 'ChaiQ';
@@ -2183,7 +2183,7 @@ function AppShell() {
 
         {[
           { label: 'Marketplace', path: '/marketplace', icon: ShoppingBag },
-          { label: 'Settings', path: '/settings', icon: SettingsIcon },
+          { label: 'Profile', path: '/settings', icon: UserIcon },
         ].map((item) => {
           const Icon = item.icon;
           const active = location.pathname === item.path;
