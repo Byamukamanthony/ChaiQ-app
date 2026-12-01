@@ -369,8 +369,27 @@ function AuthProvider({ children }: { children: ReactNode }) {
           // without a sign-in screen. Firestore still receives an authenticated UID.
           await signInAnonymously(auth);
         } catch (err: any) {
-          console.error('Unable to start anonymous ChaiQ session:', err);
-          setError(err?.message || 'Unable to start ChaiQ. Check your connection and try again.');
+          // Temporary guest fallback: allow the farmer workspace to open even when
+          // Firebase Authentication is unavailable. Cloud data remains unavailable
+          // until a Firebase session/backend is configured.
+          console.warn('Starting ChaiQ in temporary guest mode:', err);
+          const guestProfile: UserProfile = {
+            uid: 'guest-local',
+            displayName: 'Guest Farmer',
+            email: '',
+            role: 'farmer',
+            organisationId: '',
+            district: 'Kabarole',
+            location: 'Kabarole, Uganda',
+            preferredLanguage: 'English',
+            subscription: 'Free',
+            farmHealth: 90,
+            credits: 10,
+            status: 'active',
+            createdAt: new Date().toISOString(),
+          };
+          setProfile(guestProfile);
+          setProfileLoading(false);
           setLoading(false);
         }
         return;
@@ -654,7 +673,7 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
   const [dataLoading, setDataLoading] = useState(true);
 
   useEffect(() => {
-    if (!profile?.uid) {
+    if (!profile?.uid || profile.uid === 'guest-local') {
       setFarms([]);
       setPlotsByFarm({});
       setObservations([]);
@@ -2056,12 +2075,12 @@ function AppShell() {
     );
   }
 
-  if (!user) {
+  if (!user && !profile) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center p-6 text-center">
         <Card className="p-6 max-w-sm space-y-3">
           <p className="text-sm font-bold text-text-primary">ChaiQ Could Not Start</p>
-          <p className="text-xs text-muted">{error || 'A secure session could not be created.'}</p>
+          <p className="text-xs text-muted">{error || 'ChaiQ could not initialize. Please reload and try again.'}</p>
           <Button size="sm" onClick={() => window.location.reload()}>
             Retry
           </Button>
