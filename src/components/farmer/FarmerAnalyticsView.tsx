@@ -23,7 +23,6 @@ interface FarmerAnalyticsViewProps {
   observations: CropObservation[];
   followUps: FollowUpRecord[];
   onOpenObservation: (obs: CropObservation) => void;
-  onNavigateEditSoil?: () => void;
   onStartScan: () => void;
 }
 
@@ -32,7 +31,6 @@ export default function FarmerAnalyticsView({
   observations,
   followUps,
   onOpenObservation,
-  onNavigateEditSoil,
   onStartScan,
 }: FarmerAnalyticsViewProps) {
   const [historyFilter, setHistoryFilter] = useState<'All' | 'High' | 'Medium' | 'Low'>('All');
@@ -223,15 +221,6 @@ export default function FarmerAnalyticsView({
               {primaryFarm ? primaryFarm.name : 'Tea Target Range'}
             </span>
           </div>
-          {onNavigateEditSoil && (
-            <button
-              type="button"
-              onClick={onNavigateEditSoil}
-              className="min-h-[34px] px-2.5 text-xs font-semibold text-primary hover:underline cursor-pointer"
-            >
-              Update Soil
-            </button>
-          )}
         </div>
         <div className="grid grid-cols-3 gap-2.5">
           <div className="rounded-2xl bg-background p-3.5 space-y-1.5">
