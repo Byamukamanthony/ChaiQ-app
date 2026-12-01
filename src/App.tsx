@@ -1379,7 +1379,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
     <div className="space-y-5 pb-28 md:pb-10 font-sans">
       <div>
         <p className="text-xs font-medium text-muted">Account & Preferences</p>
-        <h1 className="text-2xl font-bold text-text-primary tracking-tight">Settings</h1>
+        <h1 className="text-2xl font-bold text-text-primary tracking-tight">Profile</h1>
       </div>
 
       {/* Account Summary Card */}
@@ -1407,6 +1407,42 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
             <p className="text-[11px] text-muted">Scans</p>
           </div>
         </div>
+      </Card>
+
+      {/* Mobile Profile Shortcuts for desktop navigation destinations */}
+      <Card className="divide-y divide-border p-0 overflow-hidden md:hidden">
+        <button
+          type="button"
+          onClick={() => navigate('/farms')}
+          className="w-full p-4 min-h-[56px] flex items-center justify-between hover:bg-surface-muted/60 text-left cursor-pointer transition-colors"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-accent text-primary flex items-center justify-center shrink-0">
+              <Leaf size={18} />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-text-primary">Farms</p>
+              <p className="text-xs text-muted">Farm management</p>
+            </div>
+          </div>
+          <ChevronRight size={18} className="text-muted shrink-0" />
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/alerts')}
+          className="w-full p-4 min-h-[56px] flex items-center justify-between hover:bg-surface-muted/60 text-left cursor-pointer transition-colors"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-accent text-primary flex items-center justify-center shrink-0">
+              <Bell size={18} />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-text-primary">Alerts</p>
+              <p className="text-xs text-muted">Notifications and field alerts</p>
+            </div>
+          </div>
+          <ChevronRight size={18} className="text-muted shrink-0" />
+        </button>
       </Card>
 
       {/* Editable Account & District Profile */}
@@ -1951,8 +1987,10 @@ function AppShell() {
             <nav className="flex items-center gap-1">
               {[
                 { label: 'Home', path: '/' },
+                { label: 'Farms', path: '/farms' },
                 { label: 'Analytics', path: '/analytics' },
                 { label: 'Marketplace', path: '/marketplace' },
+                { label: 'Alerts', path: '/alerts' },
                 { label: 'Settings', path: '/settings' },
               ].map((item) => {
                 const active = location.pathname === item.path;
