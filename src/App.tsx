@@ -79,7 +79,6 @@ import {
   where,
 } from './lib/firebase';
 import {
-  AlertItem,
   CropObservation,
   Farm,
   FarmPlot,
@@ -157,7 +156,6 @@ interface FarmDataContextValue {
   plotsByFarm: Record<string, FarmPlot[]>;
   observations: CropObservation[];
   followUps: FollowUpRecord[];
-  alerts: AlertItem[];
   organisations: Organisation[];
   dataLoading: boolean;
 }
@@ -667,7 +665,6 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
   const [plotsByFarm, setPlotsByFarm] = useState<Record<string, FarmPlot[]>>({});
   const [observations, setObservations] = useState<CropObservation[]>([]);
   const [followUps, setFollowUps] = useState<FollowUpRecord[]>([]);
-  const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [organisations, setOrganisations] = useState<Organisation[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
 
@@ -677,7 +674,6 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
       setPlotsByFarm({});
       setObservations([]);
       setFollowUps([]);
-      setAlerts([]);
       setOrganisations([]);
       setDataLoading(false);
       return;
@@ -723,12 +719,6 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
       (err) => console.warn('Follow-ups listener error:', err)
     );
 
-    const unsubAlerts = onSnapshot(
-      query(collection(db, 'alerts'), orderBy('createdAt', 'desc'), limit(25)),
-      (snap) => setAlerts(snap.docs.map((d) => ({ id: d.id, ...d.data() } as AlertItem))),
-      (err) => console.warn('Alerts listener error:', err)
-    );
-
     const unsubOrgs = onSnapshot(
       query(collection(db, 'organisations'), orderBy('name', 'asc')),
       (snap) => setOrganisations(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Organisation))),
@@ -739,7 +729,6 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
       unsubFarms();
       unsubObs();
       unsubFollowUps();
-      unsubAlerts();
       unsubOrgs();
     };
   }, [profile?.uid]);
@@ -1770,7 +1759,7 @@ function AppShell() {
   const location = useLocation();
   const { user, profile, setProfile, loading, profileLoading, error, isOnline, syncOfflineQueue } =
     useAuth();
-  const { farms, plotsByFarm, observations, followUps, alerts, organisations } = useFarmData();
+  const { farms, plotsByFarm, observations, followUps, organisations } = useFarmData();
 
   const [showOnboarding, setShowOnboarding] = useState(
     () => localStorage.getItem('chaiq_onboarding_done') !== 'true'
