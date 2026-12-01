@@ -1108,7 +1108,7 @@ function HomePage({
             </Badge>
           </Card>
 
-          <Card onClick={onOpenSoilReadings} className="p-4 space-y-2">
+          <Card className="p-4 space-y-2">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
               <FlaskConical size={13} className="text-primary" />
               <span>pH Level</span>
@@ -1119,7 +1119,7 @@ function HomePage({
             </Badge>
           </Card>
 
-          <Card onClick={onOpenSoilReadings} className="p-4 space-y-2">
+          <Card className="p-4 space-y-2">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
               <Sprout size={13} className="text-primary" />
               <span>Nitrogen</span>
