@@ -307,6 +307,27 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 
 // --- Providers ---
 
+// Used only when Firebase anonymous authentication is unavailable.
+// This keeps the app shell accessible, but cloud sync requires Firebase auth.
+const createLocalGuestProfile = (): UserProfile => ({
+  uid: 'guest-local',
+  displayName: 'Tea Farmer',
+  email: '',
+  phone: '',
+  role: 'farmer',
+  organisationId: '',
+  organisationName: '',
+  district: 'Kabarole',
+  subCounty: '',
+  location: 'Kabarole, Uganda',
+  preferredLanguage: 'English',
+  subscription: 'Free',
+  farmHealth: 90,
+  credits: 10,
+  status: 'active',
+  createdAt: Timestamp.now(),
+});
+
 function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -373,7 +394,11 @@ function AuthProvider({ children }: { children: ReactNode }) {
           await signInAnonymously(auth);
         } catch (err: any) {
           console.error('Unable to start anonymous ChaiQ session:', err);
-          setError(err?.message || 'Unable to start ChaiQ. Check your connection and try again.');
+          // Do not send users to a sign-in screen. Provide a local guest profile
+          // so the app shell and non-cloud features remain accessible.
+          setProfile(createLocalGuestProfile());
+          setProfileLoading(false);
+          setError('Guest mode: connect Firebase Anonymous Authentication to enable cloud sync.');
           setLoading(false);
         }
         return;
@@ -693,6 +718,11 @@ function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
+    if (!auth.currentUser) {
+      setProfile(createLocalGuestProfile());
+      setWeather(null);
+      return;
+    }
     await auth.signOut();
     setProfile(null);
     setWeather(null);
@@ -783,7 +813,7 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
   const [dataLoading, setDataLoading] = useState(true);
 
   useEffect(() => {
-    if (!profile?.uid) {
+    if (!profile?.uid || profile.uid === 'guest-local') {
       setFarms([]);
       setPlotsByFarm({});
       setObservations([]);
@@ -2279,10 +2309,6 @@ function AppShell() {
         <Loader variant="app" />
       </div>
     );
-  }
-
-  if (!user) {
-    return <LoginPage />;
   }
 
   if (!profile) {
