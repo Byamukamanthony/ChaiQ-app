@@ -212,6 +212,27 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
     [farms]
   );
 
+  const environmentalCoverage = useMemo(() => {
+    const fields = [
+      { key: 'airTempC' as const, label: 'Air temperature', unit: '°C' },
+      { key: 'soilTempC' as const, label: 'Soil temperature', unit: '°C' },
+      { key: 'soilMoisture' as const, label: 'Soil moisture', unit: '%' },
+      { key: 'soilPh' as const, label: 'Soil pH', unit: '' },
+      { key: 'humidityPct' as const, label: 'Relative humidity', unit: '%' },
+      { key: 'rainfallMm' as const, label: 'Rainfall', unit: ' mm' },
+    ];
+    return fields.map((field) => {
+      const values = farms
+        .map((farm) => farm[field.key])
+        .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+      return {
+        ...field,
+        count: values.length,
+        average: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null,
+      };
+    });
+  }, [farms]);
+
   const openCasesCount = useMemo(
     () => cases.filter((c) => c.status !== 'Resolved').length,
     [cases]
@@ -539,6 +560,32 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
                   <p className="text-[11px] text-muted tabular-nums">{observations.length} scans</p>
                 </Card>
               </div>
+
+              <Card className="p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-text-primary">Farm Environment Monitoring</h2>
+                    <p className="text-xs text-muted">Average of recorded farm readings · {farms.length} registered farms</p>
+                  </div>
+                  <Badge variant={environmentalCoverage.some((item) => item.count > 0) ? 'success' : 'neutral'}>
+                    {environmentalCoverage.some((item) => item.count > 0)
+                      ? `${Math.max(...environmentalCoverage.map((item) => item.count))} farms reporting`
+                      : 'No readings yet'}
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {environmentalCoverage.map((item) => (
+                    <div key={item.key} className="rounded-xl bg-background p-3 space-y-1">
+                      <p className="text-xs font-medium text-muted">{item.label}</p>
+                      <p className="text-lg font-bold text-text-primary tabular-nums">
+                        {item.average !== null ? `${item.average.toFixed(1)}${item.unit}` : '--'}
+                      </p>
+                      <p className="text-[10px] text-muted">{item.count} of {farms.length} farms recorded</p>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted">Only submitted farm readings are included. Missing values are excluded, not treated as zero.</p>
+              </Card>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 <Card className="p-5 space-y-3">
