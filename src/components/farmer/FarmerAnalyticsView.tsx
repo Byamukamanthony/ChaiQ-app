@@ -386,6 +386,22 @@ export default function FarmerAnalyticsView({
             </p>
           </div>
         </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {([
+            ['Air temperature', primaryFarm?.airTempC, '°C'],
+            ['Soil temperature', primaryFarm?.soilTempC, '°C'],
+            ['Relative humidity', primaryFarm?.humidityPct, '%'],
+            ['Rainfall', primaryFarm?.rainfallMm, ' mm'],
+          ] as const).map(([label, value, unit]) => (
+            <div key={label} className="rounded-2xl bg-background p-3.5 space-y-1">
+              <p className="text-[11px] font-semibold text-muted">{label}</p>
+              <p className="text-lg font-bold text-text-primary tabular-nums">
+                {value !== undefined ? `${value}${unit}` : '--'}
+              </p>
+              <p className="text-[10px] text-muted">{value !== undefined ? 'Farm reading' : 'Not recorded'}</p>
+            </div>
+          ))}
+        </div>
       </Card>
 
       {/* Tea Botanical Insight Callout */}
