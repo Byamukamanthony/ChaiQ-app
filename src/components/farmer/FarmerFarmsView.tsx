@@ -37,6 +37,7 @@ import Card from '../Card';
 import Button from '../Button';
 import Badge from '../Badge';
 import { logAuditEvent } from '../../lib/auditService';
+import { deleteLocalFarm, getLocalEnvironmentalReadings, saveLocalEnvironmentalReading, saveLocalFarm } from '../../lib/localFarmStore';
 
 const profileSchema = z.object({
   displayName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(100),
@@ -189,6 +190,10 @@ export default function FarmerFarmsView({
   useEffect(() => {
     if (!soilModalFarm?.id) {
       setEnvironmentHistory([]);
+      return;
+    }
+    if (profile.uid === 'guest-local') {
+      setEnvironmentHistory(getLocalEnvironmentalReadings(soilModalFarm.id).slice(0, 8));
       return;
     }
     const readingsQuery = query(
@@ -353,7 +358,11 @@ export default function FarmerFarmsView({
         if (parsed.elevationMeters !== undefined) {
           updates.elevationMeters = parsed.elevationMeters;
         }
-        await updateDoc(doc(db, 'farms', editingFarm.id), updates);
+        if (profile.uid === 'guest-local') {
+          saveLocalFarm({ ...editingFarm, ...updates } as Farm);
+        } else {
+          await updateDoc(doc(db, 'farms', editingFarm.id), updates);
+        }
         setShowFarmModal(false);
         setEditingFarm(null);
         setFeedback({ type: 'success', message: `Farm "${parsed.name}" updated.` });
@@ -372,7 +381,11 @@ export default function FarmerFarmsView({
         if (parsed.parish) payload.parish = parsed.parish;
         if (parsed.elevationMeters !== undefined) payload.elevationMeters = parsed.elevationMeters;
 
-        await addDoc(collection(db, 'farms'), payload);
+        if (profile.uid === 'guest-local') {
+          saveLocalFarm({ ...payload, id: `local-${Date.now()}` } as Farm);
+        } else {
+          await addDoc(collection(db, 'farms'), payload);
+        }
         setShowFarmModal(false);
         setFeedback({ type: 'success', message: `Farm "${parsed.name}" registered.` });
       }
@@ -391,11 +404,15 @@ export default function FarmerFarmsView({
     setSubmitting(true);
     setFeedback(null);
     try {
-      const childPlots = plotsByFarm[farm.id] || [];
-      for (const plot of childPlots) {
-        await deleteDoc(doc(db, `farms/${farm.id}/plots`, plot.id));
+      if (profile.uid === 'guest-local') {
+        deleteLocalFarm(farm.id);
+      } else {
+        const childPlots = plotsByFarm[farm.id] || [];
+        for (const plot of childPlots) {
+          await deleteDoc(doc(db, `farms/${farm.id}/plots`, plot.id));
+        }
+        await deleteDoc(doc(db, 'farms', farm.id));
       }
-      await deleteDoc(doc(db, 'farms', farm.id));
       setConfirmDeleteFarmId(null);
       setFeedback({ type: 'success', message: `Farm "${farm.name}" deleted.` });
     } catch (err: any) {
@@ -425,21 +442,31 @@ export default function FarmerFarmsView({
       const readingValues = Object.fromEntries(
         Object.entries(parsed).filter(([, value]) => value !== undefined)
       );
-      const recordedAt = Timestamp.now();
-      await addDoc(collection(db, `farms/${soilModalFarm.id}/environmentalReadings`), {
-        ...readingValues,
-        farmId: soilModalFarm.id,
-        farmerId: soilModalFarm.farmerId,
-        farmerName: soilModalFarm.farmerName || profile.displayName || 'Tea Farmer',
-        ...(soilModalFarm.organisationId ? { organisationId: soilModalFarm.organisationId } : {}),
-        recordedBy: profile.uid,
-        source: 'manual',
-        createdAt: recordedAt,
-      });
-      await updateDoc(doc(db, 'farms', soilModalFarm.id), {
-        ...readingValues,
-        updatedAt: recordedAt,
-      });
+      if (profile.uid === 'guest-local') {
+        saveLocalEnvironmentalReading(soilModalFarm.id, readingValues);
+        setEnvironmentHistory(getLocalEnvironmentalReadings(soilModalFarm.id).slice(0, 8));
+      } else {
+        const recordedAt = Timestamp.now();
+        // Save the latest farm values first so a history-rule issue cannot block the dashboard.
+        await updateDoc(doc(db, 'farms', soilModalFarm.id), {
+          ...readingValues,
+          updatedAt: recordedAt,
+        });
+        try {
+          await addDoc(collection(db, `farms/${soilModalFarm.id}/environmentalReadings`), {
+            ...readingValues,
+            farmId: soilModalFarm.id,
+            farmerId: soilModalFarm.farmerId,
+            farmerName: soilModalFarm.farmerName || profile.displayName || 'Tea Farmer',
+            ...(soilModalFarm.organisationId ? { organisationId: soilModalFarm.organisationId } : {}),
+            recordedBy: profile.uid,
+            source: 'manual',
+            createdAt: recordedAt,
+          });
+        } catch (historyError) {
+          console.warn('Latest readings saved, but history could not be recorded:', historyError);
+        }
+      }
 
       setSoilModalFarm(null);
       setFeedback({ type: 'success', message: `Updated soil metrics for "${soilModalFarm.name}".` });
