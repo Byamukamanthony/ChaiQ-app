@@ -25,12 +25,12 @@ function normalize(value: string) {
 
 function extractCatalogueText(html: string) {
   return html
-    .replace(/<script[\\s\\S]*?<\\/script>/gi, ' ')
-    .replace(/<style[\\s\\S]*?<\\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;|&#160;/gi, ' ')
     .replace(/&amp;/gi, '&')
-    .replace(/\\s+/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -39,12 +39,12 @@ function findLivePrice(text: string, aliases: string[]) {
     const index = text.indexOf(normalize(alias));
     if (index < 0) continue;
     const nearby = text.slice(index, index + 180);
-    const match = nearby.match(/UGX\\s*:?\\s*([\\d,]+(?:\\s*(?:-|–|to)\\s*[\\d,]+)?)/i);
+    const match = nearby.match(/UGX\s*:?\s*([\d,]+(?:\s*(?:-|–|to)\s*[\d,]+)?)/i);
     if (!match) continue;
-    const firstNumber = match[1].match(/[\\d,]+/);
+    const firstNumber = match[1].match(/[\d,]+/);
     if (!firstNumber) continue;
     const amount = Number(firstNumber[0].replace(/,/g, ''));
-    if (Number.isFinite(amount) && amount > 0) return { amount, label: `UGX ${match[1].trim()}` };
+    if (Number.isFinite(amount) && amount > 0) return { amount, label: \`UGX \${match[1].trim()}\` };
   }
   return null;
 }
