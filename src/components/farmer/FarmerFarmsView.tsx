@@ -60,9 +60,19 @@ const plotSchema = z.object({
   healthScore: z.number().min(0).max(100).optional(),
 });
 
+const optionalReading = (min: number, max: number, label: string) =>
+  z.preprocess(
+    (value) => value === '' || value === undefined || value === null ? undefined : Number(value),
+    z.number().min(min, `${label} must be at least ${min}`).max(max, `${label} must be at most ${max}`).optional()
+  );
+
 const soilSchema = z.object({
   soilMoisture: z.number().min(0, 'Moisture must be 0–100%').max(100),
   soilPh: z.number().min(0, 'pH must be 0–14').max(14),
+  airTempC: optionalReading(-10, 60, 'Air temperature'),
+  soilTempC: optionalReading(-5, 60, 'Soil temperature'),
+  humidityPct: optionalReading(0, 100, 'Relative humidity'),
+  rainfallMm: optionalReading(0, 2000, 'Rainfall'),
   nitrogenLevel: z.enum(['Low', 'Good', 'Optimal']),
   healthScore: z.number().min(0).max(100),
 });
@@ -149,6 +159,10 @@ export default function FarmerFarmsView({
   const [soilForm, setSoilForm] = useState({
     soilMoisture: '',
     soilPh: '',
+    airTempC: '',
+    soilTempC: '',
+    humidityPct: '',
+    rainfallMm: '',
     nitrogenLevel: 'Good' as 'Low' | 'Good' | 'Optimal',
     healthScore: '',
   });
@@ -157,6 +171,10 @@ export default function FarmerFarmsView({
     setSoilForm({
       soilMoisture: farm.soilMoisture !== undefined ? String(farm.soilMoisture) : '',
       soilPh: farm.soilPh !== undefined ? String(farm.soilPh) : '',
+      airTempC: farm.airTempC !== undefined ? String(farm.airTempC) : '',
+      soilTempC: farm.soilTempC !== undefined ? String(farm.soilTempC) : '',
+      humidityPct: farm.humidityPct !== undefined ? String(farm.humidityPct) : '',
+      rainfallMm: farm.rainfallMm !== undefined ? String(farm.rainfallMm) : '',
       nitrogenLevel: farm.nitrogenLevel || 'Good',
       healthScore: farm.healthScore !== undefined ? String(farm.healthScore) : '',
     });
@@ -371,6 +389,10 @@ export default function FarmerFarmsView({
       const parsed = soilSchema.parse({
         soilMoisture: parseFloat(soilForm.soilMoisture),
         soilPh: parseFloat(soilForm.soilPh),
+        airTempC: soilForm.airTempC,
+        soilTempC: soilForm.soilTempC,
+        humidityPct: soilForm.humidityPct,
+        rainfallMm: soilForm.rainfallMm,
         nitrogenLevel: soilForm.nitrogenLevel,
         healthScore: parseFloat(soilForm.healthScore),
       });
@@ -912,7 +934,7 @@ export default function FarmerFarmsView({
             <div className="w-10 h-1 rounded-full bg-border mx-auto sm:hidden" />
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-lg font-bold text-text-primary">Field Soil Readings</h3>
+                <h3 className="text-lg font-bold text-text-primary">Field & Soil Readings</h3>
                 <p className="text-xs text-muted">{soilModalFarm.name}</p>
               </div>
               <button
@@ -923,7 +945,30 @@ export default function FarmerFarmsView({
                 <X size={18} />
               </button>
             </div>
-            <form onSubmit={handleUpdateSoil} className="space-y-4">
+            <form onSubmit={handleUpdateSoil} className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
+              <p className="text-xs text-muted">Enter readings from field instruments or lab tests. Leave unavailable measurements blank; ChaiQ will not invent sensor readings.</p>
+              <div className="grid grid-cols-2 gap-3">
+                {([
+                  ['airTempC', 'Air Temperature (°C)', '-10', '60', 'e.g. 24'],
+                  ['soilTempC', 'Soil Temperature (°C)', '-5', '60', 'e.g. 21'],
+                  ['humidityPct', 'Relative Humidity (%)', '0', '100', 'e.g. 78'],
+                  ['rainfallMm', 'Rainfall (mm)', '0', '2000', 'e.g. 12'],
+                ] as const).map(([key, label, min, max, placeholder]) => (
+                  <div key={key} className="space-y-1.5">
+                    <label className="text-xs font-semibold text-text-secondary">{label}</label>
+                    <input
+                      type="number"
+                      min={min}
+                      max={max}
+                      step="0.1"
+                      placeholder={placeholder}
+                      value={soilForm[key]}
+                      onChange={(e) => setSoilForm({ ...soilForm, [key]: e.target.value })}
+                      className="w-full min-h-[44px] bg-surface border border-border rounded-xl px-3.5 text-sm text-text-primary tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/30"
+                    />
+                  </div>
+                ))}
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-text-secondary">Soil Moisture (%)</label>
