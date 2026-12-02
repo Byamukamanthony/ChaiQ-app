@@ -61,6 +61,7 @@ interface ExternalListing {
   sourceName: string;
   sourceReachable: boolean;
   priceNote: string;
+  imageUrl?: string | null;
   checkedAt: string;
 }
 
@@ -378,8 +379,15 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
         {filteredExternalListings.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredExternalListings.map((item) => (
-              <Card key={item.id} className="flex flex-col justify-between gap-3 p-5">
-                <div className="space-y-2">
+              <Card key={item.id} className="overflow-hidden flex flex-col justify-between gap-3 p-0">
+                {item.imageUrl ? (
+                  <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" className="block h-44 bg-surface-muted overflow-hidden" aria-label={`View ${item.title} at supplier`}>
+                    <img src={item.imageUrl} alt={item.title} loading="lazy" referrerPolicy="no-referrer" className="w-full h-full object-contain p-3" />
+                  </a>
+                ) : (
+                  <div className="h-24 bg-surface-muted flex items-center justify-center text-muted text-xs">Product image unavailable</div>
+                )}
+                <div className="space-y-2 px-5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-primary">{item.category} · {item.district}</span>
                     <Badge variant="success">Supplier listing</Badge>
@@ -389,7 +397,7 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
                   <p className="text-lg font-bold text-text-primary tabular-nums">{item.priceLabel || `${item.currency} ${Number(item.price).toLocaleString()}`}</p>
                   <p className="text-[11px] text-muted">{item.priceNote}</p>
                 </div>
-                <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                <div className="flex items-center justify-between gap-3 border-t border-border pt-3 px-5 pb-5">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-text-primary truncate">{item.seller}</p>
                     <p className="text-[11px] text-muted">{item.sourceReachable && item.foundInLiveCatalogue ? 'Found in live supplier catalogue' : item.sourceReachable ? 'Catalogue page reachable · confirm item' : 'Supplier page temporarily unreachable'}</p>
