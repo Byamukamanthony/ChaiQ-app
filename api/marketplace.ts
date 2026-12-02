@@ -59,10 +59,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       priceLabel: item.priceLabel || `UGX ${item.price.toLocaleString()}`,
       currency: 'UGX',
       category: item.category,
-      seller: 'Odaah / Nkoba Agro Inputs',
+      seller: 'Odaah Marketplace',
       district: 'Uganda',
       sourceUrl: item.sourceUrl,
-      sourceName: 'Odaah / Nkoba Agro Inputs',
+      sourceName: 'Odaah Marketplace',
       sourceReachable: catalogueReachable,
       foundInLiveCatalogue: foundInLivePage,
       listingType: 'external',
@@ -76,7 +76,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     count: items.length,
     checkedAt,
     refreshMinutes: 15,
-    sources: [{ name: 'Odaah / Nkoba Agro Inputs', url: CATALOGUE_URL, reachable: catalogueReachable, httpStatus }],
+    sources: [{ name: 'Odaah Marketplace', url: CATALOGUE_URL, reachable: catalogueReachable, httpStatus }],
     note: 'Supplier listings are imported from a public Ugandan agricultural marketplace catalogue. ChaiQ does not hold stock or guarantee availability.',
   });
 }
