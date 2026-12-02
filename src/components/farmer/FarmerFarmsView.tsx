@@ -22,6 +22,10 @@ import {
   updateDoc,
   deleteDoc,
   Timestamp,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
 } from '../../lib/firebase';
 import { Farm, FarmPlot, Organisation, UserProfile } from '../../types/agritech';
 import {
@@ -107,6 +111,7 @@ export default function FarmerFarmsView({
   const [confirmDeletePlotId, setConfirmDeletePlotId] = useState<string | null>(null);
 
   const [soilModalFarm, setSoilModalFarm] = useState<Farm | null>(null);
+  const [environmentHistory, setEnvironmentHistory] = useState<Array<{ id: string; airTempC?: number; soilTempC?: number; humidityPct?: number; rainfallMm?: number; soilMoisture?: number; soilPh?: number; nitrogenLevel?: 'Low' | 'Good' | 'Optimal'; healthScore?: number; createdAt?: any; source?: string }>>([]);
   const [savingProfile, setSavingProfile] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -180,6 +185,26 @@ export default function FarmerFarmsView({
     });
     setSoilModalFarm(farm);
   };
+
+  useEffect(() => {
+    if (!soilModalFarm?.id) {
+      setEnvironmentHistory([]);
+      return;
+    }
+    const readingsQuery = query(
+      collection(db, `farms/${soilModalFarm.id}/environmentalReadings`),
+      orderBy('createdAt', 'desc'),
+      limit(8)
+    );
+    return onSnapshot(
+      readingsQuery,
+      (snapshot) => setEnvironmentHistory(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as any))),
+      (error) => {
+        console.warn('Environmental reading history listener error:', error);
+        setEnvironmentHistory([]);
+      }
+    );
+  }, [soilModalFarm?.id]);
 
   useEffect(() => {
     if (!autoOpenSoil) return;
@@ -397,9 +422,23 @@ export default function FarmerFarmsView({
         healthScore: parseFloat(soilForm.healthScore),
       });
 
+      const readingValues = Object.fromEntries(
+        Object.entries(parsed).filter(([, value]) => value !== undefined)
+      );
+      const recordedAt = Timestamp.now();
+      await addDoc(collection(db, `farms/${soilModalFarm.id}/environmentalReadings`), {
+        ...readingValues,
+        farmId: soilModalFarm.id,
+        farmerId: soilModalFarm.farmerId,
+        farmerName: soilModalFarm.farmerName || profile.displayName || 'Tea Farmer',
+        ...(soilModalFarm.organisationId ? { organisationId: soilModalFarm.organisationId } : {}),
+        recordedBy: profile.uid,
+        source: 'manual',
+        createdAt: recordedAt,
+      });
       await updateDoc(doc(db, 'farms', soilModalFarm.id), {
-        ...parsed,
-        updatedAt: Timestamp.now(),
+        ...readingValues,
+        updatedAt: recordedAt,
       });
 
       setSoilModalFarm(null);
@@ -930,7 +969,7 @@ export default function FarmerFarmsView({
       {/* Update Soil Readings Modal */}
       {soilModalFarm && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/55 backdrop-blur-[2px]">
-          <div className="bg-surface border border-border rounded-t-3xl sm:rounded-2xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-surface border border-border rounded-t-3xl sm:rounded-2xl w-full max-w-md p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="w-10 h-1 rounded-full bg-border mx-auto sm:hidden" />
             <div className="flex items-center justify-between">
               <div>
@@ -1028,6 +1067,33 @@ export default function FarmerFarmsView({
                 {submitting ? 'Saving...' : 'Save Field Readings'}
               </Button>
             </form>
+            <section className="border-t border-border pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-bold text-text-primary">Recent Reading History</h4>
+                <span className="text-[11px] text-muted">Latest 8 records</span>
+              </div>
+              {environmentHistory.length === 0 ? (
+                <p className="text-xs text-muted py-2">No historical readings yet. Each successful save will be recorded here.</p>
+              ) : (
+                <div className="space-y-2">
+                  {environmentHistory.map((reading) => (
+                    <div key={reading.id} className="rounded-xl border border-border bg-background p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-text-primary">
+                          {reading.createdAt?.toDate ? reading.createdAt.toDate().toLocaleString() : 'Recorded date unavailable'}
+                        </span>
+                        <Badge variant="neutral">{reading.source === 'device' ? 'Sensor' : 'Manual'}</Badge>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] text-text-secondary">
+                        {([['Air', reading.airTempC, '°C'], ['Soil temp', reading.soilTempC, '°C'], ['Humidity', reading.humidityPct, '%'], ['Rainfall', reading.rainfallMm, 'mm'], ['Moisture', reading.soilMoisture, '%'], ['Soil pH', reading.soilPh, '']] as const).map(([label, value, unit]) => (
+                          <div key={label}><span className="text-muted">{label}: </span><strong className="text-text-primary tabular-nums">{value === undefined ? '—' : `${value}${unit}`}</strong></div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
         </div>
       )}
