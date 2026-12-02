@@ -1387,6 +1387,29 @@ function HomePage({
         </div>
       </div>
 
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-base font-bold text-text-primary">Farm Environment</h2>
+          <p className="text-xs text-muted">{primaryFarm ? `Recorded readings · ${primaryFarm.name}` : 'Register a farm to record field conditions'}</p>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {([
+            ['Air temperature', primaryFarm?.airTempC, '°C'],
+            ['Soil temperature', primaryFarm?.soilTempC, '°C'],
+            ['Humidity', primaryFarm?.humidityPct, '%'],
+            ['Rainfall', primaryFarm?.rainfallMm, ' mm'],
+          ] as const).map(([label, value, unit]) => (
+            <Card key={label} onClick={onOpenSoilReadings} className="p-4 space-y-1 rounded-[22px]">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{label}</p>
+              <p className="text-xl font-bold text-text-primary tabular-nums">
+                {value !== undefined ? `${value}${unit}` : '--'}
+              </p>
+              <p className="text-[10px] text-muted">{value !== undefined ? 'Recorded on farm' : 'Not recorded'}</p>
+            </Card>
+          ))}
+        </div>
+      </section>
+
       {/* Tea Botanical Insight Card (Lightbulb Logo + Emerald/Lime Surface) */}
       <div className="rounded-[24px] bg-[#133A22] dark:bg-[#142D1E] text-white p-5 flex items-start gap-3.5">
         <div className="w-10 h-10 rounded-full bg-[#BCE836] text-[#133A22] flex items-center justify-center shrink-0">
