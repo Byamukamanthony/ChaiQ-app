@@ -350,7 +350,7 @@ Return strictly JSON matching the schema:
 
       const weatherApiKey = process.env.WEATHERAPI_KEY;
       const openMeteoUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code,precipitation&hourly=soil_moisture_1_to_3cm,soil_temperature_0cm&forecast_days=1&timezone=auto`;
-      const soilUrl = `https://pixelgust.com/v1/soil?lat=${lat}&lon=${lon}`;
+      const soilUrl = `https://pixelgust.com/v1/soil?lat=${lat}&lon=${lon}&property=phh2o,nitrogen&depth=0-5cm,5-15cm`;
       const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=14`;
       const photonUrl = `https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}`;
 
@@ -361,7 +361,7 @@ Return strictly JSON matching the schema:
             )
           : Promise.resolve(null),
         fetchJsonWithTimeout(openMeteoUrl),
-        fetchJsonWithTimeout(soilUrl),
+        fetchJsonWithTimeout(soilUrl, process.env.PIXELGUST_API_KEY ? { 'X-API-Key': process.env.PIXELGUST_API_KEY } : {}),
         hasGpsCoords
           ? fetchJsonWithTimeout(nominatimUrl, { 'User-Agent': 'ChaiQ-AgriTech/1.0' })
           : Promise.resolve(null),
