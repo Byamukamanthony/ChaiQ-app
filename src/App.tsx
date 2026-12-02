@@ -586,7 +586,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
 
   // Optional device geolocation (only when granted) + Weather refresh
   useEffect(() => {
-    if (!user || !profile) return;
+    if (!profile) return;
     let active = true;
 
     const loadWeather = async (c?: { lat: number; lon: number } | null) => {
@@ -619,7 +619,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [user, profile?.uid, profile?.district]);
+  }, [profile?.uid, profile?.district]);
 
   const refreshQueueCount = useCallback(async () => {
     if (!profile?.uid) {
@@ -1409,21 +1409,21 @@ function HomePage({
       <section className="space-y-3">
         <div>
           <h2 className="text-base font-bold text-text-primary">Farm Environment</h2>
-          <p className="text-xs text-muted">{primaryFarm ? `Recorded readings · ${primaryFarm.name}` : 'Register a farm to record field conditions'}</p>
+          <p className="text-xs text-muted">{weather ? `Live area conditions · ${weather.location}` : primaryFarm ? `Farm readings · ${primaryFarm.name}` : 'Waiting for environmental data'}</p>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {([
-            ['Air temperature', primaryFarm?.airTempC, '°C'],
-            ['Soil temperature', primaryFarm?.soilTempC, '°C'],
-            ['Humidity', primaryFarm?.humidityPct, '%'],
-            ['Rainfall', primaryFarm?.rainfallMm, ' mm'],
+            ['Air temperature', primaryFarm?.airTempC ?? weather?.tempC, '°C'],
+            ['Soil temperature', primaryFarm?.soilTempC ?? weather?.soilTempC, '°C'],
+            ['Humidity', primaryFarm?.humidityPct ?? weather?.humidity, '%'],
+            ['Rainfall', primaryFarm?.rainfallMm ?? weather?.precipitationMm, ' mm'],
           ] as const).map(([label, value, unit]) => (
             <Card key={label} onClick={onOpenSoilReadings} className="p-4 space-y-1 rounded-[22px]">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{label}</p>
               <p className="text-xl font-bold text-text-primary tabular-nums">
                 {value !== undefined ? `${value}${unit}` : '--'}
               </p>
-              <p className="text-[10px] text-muted">{value !== undefined ? 'Recorded on farm' : 'Not recorded'}</p>
+              <p className="text-[10px] text-muted">{primaryFarm && (label === 'Air temperature' ? primaryFarm.airTempC : label === 'Soil temperature' ? primaryFarm.soilTempC : label === 'Humidity' ? primaryFarm.humidityPct : primaryFarm.rainfallMm) !== undefined ? 'Farm reading' : value !== undefined ? 'Live area estimate' : 'Unavailable'}</p>
             </Card>
           ))}
         </div>
