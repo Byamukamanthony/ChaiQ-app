@@ -51,9 +51,11 @@ interface ExternalListing {
   title: string;
   description: string;
   price: number;
+  priceLabel?: string;
   currency: string;
   category: string;
   seller: string;
+  foundInLiveCatalogue: boolean;
   district: string;
   sourceUrl: string;
   sourceName: string;
@@ -384,13 +386,13 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
                   </div>
                   <h3 className="text-base font-bold text-text-primary">{item.title}</h3>
                   <p className="text-sm text-text-secondary leading-relaxed">{item.description}</p>
-                  <p className="text-lg font-bold text-text-primary tabular-nums">{item.currency} {Number(item.price).toLocaleString()}</p>
+                  <p className="text-lg font-bold text-text-primary tabular-nums">{item.priceLabel || `${item.currency} ${Number(item.price).toLocaleString()}`}</p>
                   <p className="text-[11px] text-muted">{item.priceNote}</p>
                 </div>
                 <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-text-primary truncate">{item.seller}</p>
-                    <p className="text-[11px] text-muted">{item.sourceReachable ? 'Supplier site reachable' : 'Supplier catalogue indexed'}</p>
+                    <p className="text-[11px] text-muted">{item.sourceReachable && item.foundInLiveCatalogue ? 'Found in live supplier catalogue' : item.sourceReachable ? 'Catalogue page reachable · confirm item' : 'Supplier page temporarily unreachable'}</p>
                   </div>
                   <a
                     href={item.sourceUrl}
