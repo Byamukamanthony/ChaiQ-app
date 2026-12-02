@@ -98,6 +98,7 @@ import {
 import { SUPPORTED_LANGUAGES, UGANDA_TEA_DISTRICTS } from './lib/ugandaData';
 import { logAuditEvent } from './lib/auditService';
 import { cn } from './lib/utils';
+import { getLocalFarms, localFarmEventName } from './lib/localFarmStore';
 
 import Button from './components/Button';
 import Card from './components/Card';
@@ -813,7 +814,25 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
   const [dataLoading, setDataLoading] = useState(true);
 
   useEffect(() => {
-    if (!profile?.uid || profile.uid === 'guest-local') {
+    if (profile?.uid === 'guest-local') {
+      const refreshLocalFarms = () => {
+        setFarms(getLocalFarms());
+        setPlotsByFarm({});
+        setDataLoading(false);
+      };
+      refreshLocalFarms();
+      window.addEventListener(localFarmEventName(), refreshLocalFarms);
+      window.addEventListener('storage', refreshLocalFarms);
+      setObservations([]);
+      setFollowUps([]);
+      setAlerts([]);
+      setOrganisations([]);
+      return () => {
+        window.removeEventListener(localFarmEventName(), refreshLocalFarms);
+        window.removeEventListener('storage', refreshLocalFarms);
+      };
+    }
+    if (!profile?.uid) {
       setFarms([]);
       setPlotsByFarm({});
       setObservations([]);
