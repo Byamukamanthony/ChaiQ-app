@@ -23,6 +23,32 @@ function normalize(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
+function extractCatalogueText(html: string) {
+  return html
+    .replace(/<script[\\s\\S]*?<\\/script>/gi, ' ')
+    .replace(/<style[\\s\\S]*?<\\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
+
+function findLivePrice(text: string, aliases: string[]) {
+  for (const alias of aliases) {
+    const index = text.indexOf(normalize(alias));
+    if (index < 0) continue;
+    const nearby = text.slice(index, index + 180);
+    const match = nearby.match(/UGX\\s*:?\\s*([\\d,]+(?:\\s*(?:-|–|to)\\s*[\\d,]+)?)/i);
+    if (!match) continue;
+    const firstNumber = match[1].match(/[\\d,]+/);
+    if (!firstNumber) continue;
+    const amount = Number(firstNumber[0].replace(/,/g, ''));
+    if (Number.isFinite(amount) && amount > 0) return { amount, label: `UGX ${match[1].trim()}` };
+  }
+  return null;
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Cache-Control', 's-maxage=900, stale-while-revalidate=1800');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -42,21 +68,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     });
     httpStatus = response.status;
     catalogueReachable = response.ok;
-    if (response.ok) catalogueText = normalize(await response.text());
+    if (response.ok) catalogueText = normalize(extractCatalogueText(await response.text()));
   } catch (error) {
     console.warn('[marketplace] supplier catalogue fetch failed', error);
   }
 
   const items = ITEMS.map((item) => {
-    const foundInLivePage = catalogueText
-      ? item.aliases.some((alias) => catalogueText.includes(normalize(alias)))
-      : false;
+    const livePrice = catalogueText ? findLivePrice(catalogueText, item.aliases) : null;
+    const foundInLivePage = Boolean(livePrice);
+    const currentPrice = livePrice?.amount ?? item.price;
     return {
       id: item.id,
       title: item.title,
       description: item.description,
-      price: item.price,
-      priceLabel: item.priceLabel || `UGX ${item.price.toLocaleString()}`,
+      price: currentPrice,
+      priceLabel: livePrice?.label || item.priceLabel || `UGX ${item.price.toLocaleString()}`,
       currency: 'UGX',
       category: item.category,
       seller: 'Odaah Marketplace',
@@ -65,8 +91,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       sourceName: 'Odaah Marketplace',
       sourceReachable: catalogueReachable,
       foundInLiveCatalogue: foundInLivePage,
+      livePriceFound: Boolean(livePrice),
       listingType: 'external',
-      priceNote: 'Supplier catalogue price; confirm today’s price, stock, size and delivery directly before paying.',
+      priceNote: livePrice ? 'Price read from the supplier catalogue during this refresh. Confirm stock, size and delivery directly before paying.' : 'Last indexed supplier catalogue price; current live price could not be read. Confirm with seller before paying.',
       checkedAt,
     };
   });
