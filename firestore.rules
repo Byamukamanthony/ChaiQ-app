@@ -115,8 +115,30 @@ service cloud.firestore {
              (!('elevationMeters' in data) || (data.elevationMeters is number && data.elevationMeters >= 0 && data.elevationMeters <= 5000)) &&
              (!('soilMoisture' in data) || (data.soilMoisture is number && data.soilMoisture >= 0 && data.soilMoisture <= 100)) &&
              (!('soilPh' in data) || (data.soilPh is number && data.soilPh >= 0 && data.soilPh <= 14)) &&
+             (!('airTempC' in data) || (data.airTempC is number && data.airTempC >= -10 && data.airTempC <= 60)) &&
+             (!('soilTempC' in data) || (data.soilTempC is number && data.soilTempC >= -5 && data.soilTempC <= 60)) &&
+             (!('humidityPct' in data) || (data.humidityPct is number && data.humidityPct >= 0 && data.humidityPct <= 100)) &&
+             (!('rainfallMm' in data) || (data.rainfallMm is number && data.rainfallMm >= 0 && data.rainfallMm <= 2000)) &&
              (!('nitrogenLevel' in data) || data.nitrogenLevel in ['Low', 'Good', 'Optimal']) &&
              (!('healthScore' in data) || (data.healthScore is number && data.healthScore >= 0 && data.healthScore <= 100));
+    }
+
+    function isValidEnvironmentalReading(data, farmId) {
+      return data.farmId == farmId &&
+             data.farmerId is string && data.farmerId.size() > 0 && data.farmerId.size() <= 128 &&
+             data.recordedBy == request.auth.uid &&
+             data.source in ['manual', 'device'] &&
+             data.createdAt is timestamp &&
+             data.soilMoisture is number && data.soilMoisture >= 0 && data.soilMoisture <= 100 &&
+             data.soilPh is number && data.soilPh >= 0 && data.soilPh <= 14 &&
+             data.nitrogenLevel in ['Low', 'Good', 'Optimal'] &&
+             data.healthScore is number && data.healthScore >= 0 && data.healthScore <= 100 &&
+             isOptionalString(data, 'farmerName', 100) &&
+             isOptionalString(data, 'organisationId', 128) &&
+             (!('airTempC' in data) || (data.airTempC is number && data.airTempC >= -10 && data.airTempC <= 60)) &&
+             (!('soilTempC' in data) || (data.soilTempC is number && data.soilTempC >= -5 && data.soilTempC <= 60)) &&
+             (!('humidityPct' in data) || (data.humidityPct is number && data.humidityPct >= 0 && data.humidityPct <= 100)) &&
+             (!('rainfallMm' in data) || (data.rainfallMm is number && data.rainfallMm >= 0 && data.rainfallMm <= 2000));
     }
 
     function isValidPlot(data) {
@@ -334,6 +356,23 @@ service cloud.firestore {
           (existing().organisationId != null && isOrgStaff(existing().organisationId))
         );
         allow delete: if isValidId(farmId) && isValidId(plotId) && (isOwner(existing().farmerId) || isSuperAdmin());
+      }
+
+      match /environmentalReadings/{readingId} {
+        allow read: if isValidId(farmId) && isSignedIn() && (
+          get(/databases/$(database)/documents/farms/$(farmId)).data.farmerId == request.auth.uid ||
+          isSuperAdmin() ||
+          (get(/databases/$(database)/documents/farms/$(farmId)).data.organisationId != null &&
+           isOrgStaff(get(/databases/$(database)/documents/farms/$(farmId)).data.organisationId))
+        );
+        allow create: if isValidId(farmId) && isValidId(readingId) && isSignedIn() &&
+                      isValidEnvironmentalReading(incoming(), farmId) &&
+                      incoming().farmerId == get(/databases/$(database)/documents/farms/$(farmId)).data.farmerId &&
+                      (isOwner(get(/databases/$(database)/documents/farms/$(farmId)).data.farmerId) ||
+                       isSuperAdmin() ||
+                       (get(/databases/$(database)/documents/farms/$(farmId)).data.organisationId != null &&
+                        isOrgStaff(get(/databases/$(database)/documents/farms/$(farmId)).data.organisationId)));
+        allow update, delete: if false;
       }
     }
 
