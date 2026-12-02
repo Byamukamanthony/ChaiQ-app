@@ -46,6 +46,22 @@ const listingSchema = z.object({
 
 type Category = 'All' | 'Leaves' | 'Equipment' | 'Services' | 'Inputs' | 'Other';
 
+interface ExternalListing {
+  id: string;
+  title: string;
+  description: string;
+  price: number;
+  currency: string;
+  category: string;
+  seller: string;
+  district: string;
+  sourceUrl: string;
+  sourceName: string;
+  sourceReachable: boolean;
+  priceNote: string;
+  checkedAt: string;
+}
+
 interface Listing {
   id: string;
   uid: string;
@@ -62,6 +78,9 @@ interface Listing {
 
 const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict = 'Kabarole' }) => {
   const [listings, setListings] = useState<Listing[]>([]);
+  const [externalListings, setExternalListings] = useState<ExternalListing[]>([]);
+  const [externalLoading, setExternalLoading] = useState(true);
+  const [externalCheckedAt, setExternalCheckedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Category>('All');
   const [districtFilter, setDistrictFilter] = useState<string>('All');
@@ -84,6 +103,32 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
     district: defaultDistrict,
     category: 'Leaves' as Exclude<Category, 'All'>,
   });
+
+  useEffect(() => {
+    let active = true;
+    const loadExternalListings = async () => {
+      try {
+        const response = await fetch('/api/marketplace', { headers: { Accept: 'application/json' } });
+        if (!response.ok) throw new Error(`Marketplace feed returned ${response.status}`);
+        const payload = await response.json();
+        if (!Array.isArray(payload.items)) throw new Error('Marketplace feed format is invalid');
+        if (active) {
+          setExternalListings(payload.items);
+          setExternalCheckedAt(payload.checkedAt || new Date().toISOString());
+        }
+      } catch (err) {
+        console.error('External supplier marketplace feed failed:', err);
+      } finally {
+        if (active) setExternalLoading(false);
+      }
+    };
+    loadExternalListings();
+    const refreshId = window.setInterval(loadExternalListings, 15 * 60 * 1000);
+    return () => {
+      active = false;
+      window.clearInterval(refreshId);
+    };
+  }, []);
 
   useEffect(() => {
     setLoading(true);
@@ -125,6 +170,12 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
       (l.description || '').toLowerCase().includes(search.toLowerCase()) ||
       (l.district || '').toLowerCase().includes(search.toLowerCase());
     return matchesDistrict && matchesSearch;
+  });
+
+  const filteredExternalListings = externalListings.filter((item) => {
+    const matchesCategory = filter === 'All' || item.category === filter;
+    const haystack = `${item.title} ${item.description} ${item.seller} ${item.sourceName}`.toLowerCase();
+    return matchesCategory && haystack.includes(search.toLowerCase());
   });
 
   const openCreateModal = () => {
@@ -308,6 +359,58 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
           ))}
         </div>
       </div>
+
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-text-primary">Uganda farm supplies</h2>
+              <Badge variant="success">External listings</Badge>
+            </div>
+            <p className="text-xs text-muted mt-1">Real supplier catalogue items relevant to tea farms · prices in UGX</p>
+          </div>
+          <p className="text-[11px] text-muted">
+            {externalLoading ? 'Checking supplier catalogues…' : `${filteredExternalListings.length} items · checked ${externalCheckedAt ? new Date(externalCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'recently'}`}
+          </p>
+        </div>
+        {filteredExternalListings.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {filteredExternalListings.map((item) => (
+              <Card key={item.id} className="flex flex-col justify-between gap-3 p-5">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-primary">{item.category} · {item.district}</span>
+                    <Badge variant="success">Supplier listing</Badge>
+                  </div>
+                  <h3 className="text-base font-bold text-text-primary">{item.title}</h3>
+                  <p className="text-sm text-text-secondary leading-relaxed">{item.description}</p>
+                  <p className="text-lg font-bold text-text-primary tabular-nums">{item.currency} {Number(item.price).toLocaleString()}</p>
+                  <p className="text-[11px] text-muted">{item.priceNote}</p>
+                </div>
+                <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-text-primary truncate">{item.seller}</p>
+                    <p className="text-[11px] text-muted">{item.sourceReachable ? 'Supplier site reachable' : 'Supplier catalogue indexed'}</p>
+                  </div>
+                  <a
+                    href={item.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 inline-flex items-center justify-center rounded-xl px-3 py-2 min-h-[38px] bg-primary text-black text-xs font-bold hover:opacity-90"
+                  >
+                    View supplier
+                  </a>
+                </div>
+              </Card>
+            ))}
+          </div>
+        ) : externalLoading ? (
+          <p className="text-xs text-muted">Loading external supplier listings…</p>
+        ) : (
+          <p className="text-xs text-muted">No supplier items match this filter. Try All or clear search.</p>
+        )}
+        <p className="text-[11px] text-muted">These are third-party catalogue listings, not ChaiQ stock. Prices and availability can change; confirm directly with the supplier before paying.</p>
+      </section>
 
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
