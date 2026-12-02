@@ -310,7 +310,7 @@ Return strictly JSON matching the schema:
     }
   });
 
-  app.get('/api/weather', requireAuth, async (req: AuthRequest, res: Response) => {
+  app.get('/api/weather', async (req: Request, res: Response) => {
     telemetry.weatherRequestsCount += 1;
     const districtParam = typeof req.query.district === 'string' ? req.query.district : 'Kabarole';
     const fallbackCoords = UGANDA_DISTRICT_COORDS[districtParam] || UGANDA_DISTRICT_COORDS.Kabarole;
