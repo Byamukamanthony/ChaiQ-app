@@ -44,7 +44,7 @@ function findLivePrice(text: string, aliases: string[]) {
     const firstNumber = match[1].match(/[\d,]+/);
     if (!firstNumber) continue;
     const amount = Number(firstNumber[0].replace(/,/g, ''));
-    if (Number.isFinite(amount) && amount > 0) return { amount, label: \`UGX \${match[1].trim()}\` };
+    if (Number.isFinite(amount) && amount > 0) return { amount, label: 'UGX ' + match[1].trim() };
   }
   return null;
 }
