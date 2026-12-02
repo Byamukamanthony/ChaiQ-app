@@ -1,10 +1,12 @@
-import express, { Request, Response, NextFunction } from 'express';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getAuth, DecodedIdToken } from 'firebase-admin/auth';
+import { getAuth } from 'firebase-admin/auth';
+import type { DecodedIdToken } from 'firebase-admin/auth';
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
@@ -59,18 +61,20 @@ const telemetry = {
   weatherRequestsCount: 0,
 };
 
-// Uganda tea district coordinates fallback
+// Uganda tea district coordinates fallback (all 12 tea districts)
 const UGANDA_DISTRICT_COORDS: Record<string, { lat: number; lon: number }> = {
   Kabarole: { lat: 0.6617, lon: 30.2748 },
   Bushenyi: { lat: -0.5435, lon: 30.1972 },
   Buhweju: { lat: -0.3517, lon: 30.3547 },
   Mubende: { lat: 0.5585, lon: 31.3949 },
   Kanungu: { lat: -0.9575, lon: 29.7897 },
-  Wakiso: { lat: 0.4044, lon: 32.4594 },
-  Hoima: { lat: 1.4331, lon: 31.3524 },
   Rukungiri: { lat: -0.8411, lon: 29.9419 },
+  Hoima: { lat: 1.4331, lon: 31.3524 },
+  Kyotera: { lat: -0.6353, lon: 31.5456 },
   Mukono: { lat: 0.3533, lon: 32.7553 },
   Buikwe: { lat: 0.3144, lon: 33.0056 },
+  Wakiso: { lat: 0.4044, lon: 32.4594 },
+  Kyenjojo: { lat: 0.6197, lon: 30.6214 },
 };
 
 const weatherCache = new Map<string, { data: any; expiresAt: number }>();
@@ -311,64 +315,190 @@ Return strictly JSON matching the schema:
     const districtParam = typeof req.query.district === 'string' ? req.query.district : 'Kabarole';
     const fallbackCoords = UGANDA_DISTRICT_COORDS[districtParam] || UGANDA_DISTRICT_COORDS.Kabarole;
 
-    const latRaw = typeof req.query.lat === 'string' ? parseFloat(req.query.lat) : fallbackCoords.lat;
-    const lonRaw = typeof req.query.lon === 'string' ? parseFloat(req.query.lon) : fallbackCoords.lon;
-    const lat = Number.isFinite(latRaw) && latRaw >= -90 && latRaw <= 90 ? latRaw : fallbackCoords.lat;
-    const lon = Number.isFinite(lonRaw) && lonRaw >= -180 && lonRaw <= 180 ? lonRaw : fallbackCoords.lon;
+    const latRaw = typeof req.query.lat === 'string' ? parseFloat(req.query.lat) : NaN;
+    const lonRaw = typeof req.query.lon === 'string' ? parseFloat(req.query.lon) : NaN;
+    const hasGpsCoords =
+      Number.isFinite(latRaw) &&
+      Number.isFinite(lonRaw) &&
+      latRaw >= -90 &&
+      latRaw <= 90 &&
+      lonRaw >= -180 &&
+      lonRaw <= 180;
+    const lat = hasGpsCoords ? latRaw : fallbackCoords.lat;
+    const lon = hasGpsCoords ? lonRaw : fallbackCoords.lon;
 
-    const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)},${districtParam}`;
+    const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)},${hasGpsCoords ? 'gps' : districtParam}`;
     const cached = weatherCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return res.json(cached.data);
     }
 
     try {
+      const fetchJsonWithTimeout = async (url: string, headers?: Record<string, string>, ms = 4500) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), ms);
+        try {
+          const resp = await fetch(url, { headers, signal: controller.signal });
+          if (!resp.ok) return null;
+          return await resp.json();
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
       const weatherApiKey = process.env.WEATHERAPI_KEY;
-      let payload: any;
+      const openMeteoUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code,precipitation&hourly=soil_moisture_1_to_3cm,soil_temperature_0cm&forecast_days=1&timezone=auto`;
+      const soilUrl = `https://pixelgust.com/v1/soil?lat=${lat}&lon=${lon}`;
+      const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=14`;
+      const photonUrl = `https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}`;
 
-      if (weatherApiKey) {
-        const resp = await fetch(
-          `https://api.weatherapi.com/v1/current.json?key=${encodeURIComponent(weatherApiKey)}&q=${lat},${lon}`
-        );
-        const data = await resp.json();
-        if (data.error) throw new Error(data.error.message);
+      const [weatherApiRes, openMeteoRes, soilRes, geoRes, photonRes] = await Promise.all([
+        weatherApiKey
+          ? fetchJsonWithTimeout(
+              `https://api.weatherapi.com/v1/current.json?key=${encodeURIComponent(weatherApiKey)}&q=${lat},${lon}`
+            )
+          : Promise.resolve(null),
+        fetchJsonWithTimeout(openMeteoUrl),
+        fetchJsonWithTimeout(soilUrl),
+        hasGpsCoords
+          ? fetchJsonWithTimeout(nominatimUrl, { 'User-Agent': 'ChaiQ-AgriTech/1.0' })
+          : Promise.resolve(null),
+        hasGpsCoords ? fetchJsonWithTimeout(photonUrl) : Promise.resolve(null),
+      ]);
 
-        const tempC = Math.round(data.current.temp_c);
-        const humidity = Math.round(data.current.humidity);
-        const windKph = Math.round(data.current.wind_kph);
-        const condition = data.current.condition.text;
-        payload = {
-          tempC,
-          humidity,
-          windKph,
-          condition,
-          location: `${data.location.name}, ${data.location.country}`,
-          advice: getTeaAdvice(condition, tempC, humidity),
-          updatedAt: new Date().toISOString(),
-        };
-      } else {
-        const resp = await fetch(
-          `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code`
-        );
-        if (!resp.ok) throw new Error('Open-Meteo request failed');
-        const data = await resp.json();
-        const current = data.current;
-        const tempC = Math.round(current.temperature_2m);
-        const humidity = Math.round(current.relative_humidity_2m);
-        const windKph = Math.round(current.wind_speed_10m);
-        const condition = mapWeatherCode(Number(current.weather_code ?? 1));
-        payload = {
-          tempC,
-          humidity,
-          windKph,
-          condition,
-          location: `${districtParam}, Uganda`,
-          advice: getTeaAdvice(condition, tempC, humidity),
-          updatedAt: new Date().toISOString(),
-        };
+      let tempC: number | undefined;
+      let humidity: number | undefined;
+      let windKph: number | undefined;
+      let condition: string | undefined;
+      let location = hasGpsCoords
+        ? `${lat.toFixed(3)}°, ${lon.toFixed(3)}°`
+        : `${districtParam}, Uganda`;
+      let precipitationMm: number | undefined;
+      let resolvedGpsName = false;
+
+      if (weatherApiRes && !weatherApiRes.error && weatherApiRes.current) {
+        tempC = Math.round(weatherApiRes.current.temp_c);
+        humidity = Math.round(weatherApiRes.current.humidity);
+        windKph = Math.round(weatherApiRes.current.wind_kph);
+        condition = weatherApiRes.current.condition?.text || 'Clear';
+        if (weatherApiRes.location?.name) {
+          location = `${weatherApiRes.location.name}, ${weatherApiRes.location.country || 'Uganda'}`;
+          resolvedGpsName = true;
+        }
       }
 
-      weatherCache.set(cacheKey, { data: payload, expiresAt: Date.now() + 10 * 60 * 1000 });
+      let soilMoisturePct: number | undefined;
+      let soilTempC: number | undefined;
+      let elevationM: number | undefined;
+
+      if (openMeteoRes?.current) {
+        const current = openMeteoRes.current;
+        if (tempC === undefined) tempC = Math.round(current.temperature_2m);
+        if (humidity === undefined) humidity = Math.round(current.relative_humidity_2m);
+        if (windKph === undefined) windKph = Math.round(current.wind_speed_10m);
+        if (!condition) condition = mapWeatherCode(Number(current.weather_code ?? 1));
+        if (typeof current.precipitation === 'number') {
+          precipitationMm = Math.round(current.precipitation * 10) / 10;
+        }
+        if (typeof openMeteoRes.elevation === 'number') {
+          elevationM = Math.round(openMeteoRes.elevation);
+        }
+
+        const times: string[] = Array.isArray(openMeteoRes.hourly?.time) ? openMeteoRes.hourly.time : [];
+        const currentHourPrefix = typeof current.time === 'string' ? current.time.slice(0, 13) : '';
+        const foundIdx = currentHourPrefix ? times.findIndex((t) => t.startsWith(currentHourPrefix)) : 0;
+        const idx = foundIdx >= 0 ? foundIdx : 0;
+
+        const smArr = openMeteoRes.hourly?.soil_moisture_1_to_3cm;
+        if (Array.isArray(smArr) && typeof smArr[idx] === 'number') {
+          soilMoisturePct = Math.max(0, Math.min(100, Math.round(smArr[idx] * 100)));
+        }
+
+        const stArr = openMeteoRes.hourly?.soil_temperature_0cm;
+        if (Array.isArray(stArr) && typeof stArr[idx] === 'number') {
+          soilTempC = Math.round(stArr[idx]);
+        }
+      }
+
+      if (tempC === undefined || humidity === undefined || windKph === undefined || !condition) {
+        throw new Error('Weather providers unavailable');
+      }
+
+      if (hasGpsCoords && geoRes?.address) {
+        const addr = geoRes.address;
+        const primaryPlace =
+          addr.city ||
+          addr.town ||
+          addr.municipality ||
+          addr.county ||
+          addr.state_district ||
+          addr.state;
+        const subPlace = addr.suburb || addr.neighbourhood || addr.village;
+        const country = addr.country || '';
+        if (subPlace && primaryPlace && subPlace !== primaryPlace) {
+          location = `${subPlace}, ${primaryPlace}`;
+          resolvedGpsName = true;
+        } else if (primaryPlace || subPlace) {
+          const place = primaryPlace || subPlace;
+          location = country ? `${place}, ${country}` : place;
+          resolvedGpsName = true;
+        }
+      }
+
+      if (hasGpsCoords && !resolvedGpsName && photonRes?.features?.[0]?.properties) {
+        const props = photonRes.features[0].properties;
+        const primaryPlace = props.city || props.town || props.county || props.state;
+        const subPlace = props.locality || props.district;
+        const country = props.country || '';
+        if (subPlace && primaryPlace && subPlace !== primaryPlace) {
+          location = `${subPlace}, ${primaryPlace}`;
+          resolvedGpsName = true;
+        } else if (primaryPlace || subPlace) {
+          const place = primaryPlace || subPlace;
+          location = country ? `${place}, ${country}` : place;
+          resolvedGpsName = true;
+        }
+      }
+
+      let soilPh: number | undefined;
+      let soilNitrogenGkg: number | undefined;
+      let nitrogenLevel: 'Low' | 'Good' | 'Optimal' | undefined;
+
+      if (soilRes?.soil) {
+        const rawPh = soilRes.soil.phh2o?.['0-5cm'] ?? soilRes.soil.phh2o?.['5-15cm'];
+        if (typeof rawPh === 'number' && rawPh > 0 && rawPh <= 14) {
+          soilPh = Math.round(rawPh * 10) / 10;
+        }
+        const rawN = soilRes.soil.nitrogen?.['0-5cm'] ?? soilRes.soil.nitrogen?.['5-15cm'];
+        if (typeof rawN === 'number' && rawN >= 0) {
+          soilNitrogenGkg = Math.round(rawN * 100) / 100;
+          nitrogenLevel = rawN < 1.5 ? 'Low' : rawN <= 3.0 ? 'Good' : 'Optimal';
+        }
+      }
+
+      const payload: Record<string, any> = {
+        tempC,
+        humidity,
+        windKph,
+        condition,
+        location,
+        advice: getTeaAdvice(condition, tempC, humidity),
+        updatedAt: new Date().toISOString(),
+        locationSource: hasGpsCoords ? 'gps' : 'district',
+      };
+      if (soilMoisturePct !== undefined) payload.soilMoisturePct = soilMoisturePct;
+      if (soilTempC !== undefined) payload.soilTempC = soilTempC;
+      if (soilPh !== undefined) payload.soilPh = soilPh;
+      if (nitrogenLevel !== undefined) payload.nitrogenLevel = nitrogenLevel;
+      if (soilNitrogenGkg !== undefined) payload.soilNitrogenGkg = soilNitrogenGkg;
+      if (elevationM !== undefined) payload.elevationM = elevationM;
+      if (precipitationMm !== undefined) payload.precipitationMm = precipitationMm;
+
+      if (!hasGpsCoords || resolvedGpsName) {
+        weatherCache.set(cacheKey, { data: payload, expiresAt: Date.now() + 10 * 60 * 1000 });
+      }
       return res.json(payload);
     } catch (error) {
       console.error('Weather fetch failed:', error);

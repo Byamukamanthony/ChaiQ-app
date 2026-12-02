@@ -294,25 +294,26 @@ export default function ScanView({
             muted
             className="absolute inset-0 w-full h-full object-cover"
           />
-        ) : (
+        ) : cameraError ? (
           <div className="relative z-10 text-center px-6 space-y-3 max-w-xs">
             <div className="w-16 h-16 rounded-2xl bg-white/10 text-white flex items-center justify-center mx-auto border border-white/15">
               <Camera size={28} />
             </div>
-            <p className="text-sm font-semibold text-white">ChaiQ Crop Health Scanner</p>
-            <p className="text-xs text-white/75 leading-relaxed">
-              {cameraError || 'Position an affected tea leaf clearly in natural daylight.'}
-            </p>
-            {cameraError && (
-              <button
-                type="button"
-                onClick={() => setCameraRetryNonce((n) => n + 1)}
-                className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <RefreshCw size={13} />
-                <span>Retry Camera</span>
-              </button>
-            )}
+            <p className="text-xs text-white/80 leading-relaxed">{cameraError}</p>
+            <button
+              type="button"
+              onClick={() => setCameraRetryNonce((n) => n + 1)}
+              className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw size={13} />
+              <span>Retry Camera</span>
+            </button>
+          </div>
+        ) : (
+          <div className="relative z-10 flex items-center justify-center">
+            <div className="w-16 h-16 rounded-2xl bg-white/10 text-white flex items-center justify-center">
+              <Camera size={28} />
+            </div>
           </div>
         )}
 
@@ -513,8 +514,8 @@ export default function ScanView({
                   <span>{result.confidence}% Confidence</span>
                 </div>
               </div>
-              <Badge variant={result.severity.toLowerCase() as any}>
-                {result.severity} Severity
+              <Badge variant={(result.severity || 'Low').toLowerCase() as any}>
+                {result.severity || 'Low'} Severity
               </Badge>
             </div>
 
@@ -587,7 +588,7 @@ export default function ScanView({
                   )}
                 </div>
                 <ol className="space-y-1.5 text-xs text-text-secondary list-decimal pl-4">
-                  {result.treatmentSteps.map((step, i) => (
+                  {(result.treatmentSteps || []).map((step, i) => (
                     <li key={i} className="leading-relaxed">
                       {step}
                     </li>

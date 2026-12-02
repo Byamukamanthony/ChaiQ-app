@@ -121,8 +121,8 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
   const filteredListings = listings.filter((l) => {
     const matchesDistrict = districtFilter === 'All' || (l.district || '') === districtFilter;
     const matchesSearch =
-      l.title.toLowerCase().includes(search.toLowerCase()) ||
-      l.description.toLowerCase().includes(search.toLowerCase()) ||
+      (l.title || '').toLowerCase().includes(search.toLowerCase()) ||
+      (l.description || '').toLowerCase().includes(search.toLowerCase()) ||
       (l.district || '').toLowerCase().includes(search.toLowerCase());
     return matchesDistrict && matchesSearch;
   });
@@ -236,7 +236,7 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
   };
 
   const handleCopyInquiry = async (listing: Listing) => {
-    const summary = `${listing.title} — ${listing.currency || 'UGX'} ${listing.price.toLocaleString()} (${listing.district || 'Uganda'}), Seller: ${listing.authorName}`;
+    const summary = `${listing.title || 'Listing'} — ${listing.currency || 'UGX'} ${Number(listing.price ?? 0).toLocaleString()} (${listing.district || 'Uganda'}), Seller: ${listing.authorName || 'Farmer'}`;
     try {
       await navigator.clipboard.writeText(summary);
       setCopiedId(listing.id);
@@ -276,20 +276,20 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row gap-2.5">
           <div className="relative flex-1">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" size={18} />
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-muted" size={18} />
             <input
               type="text"
               placeholder="Search green leaf, sprayers, fertilizer, or district..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full min-h-[44px] bg-surface border border-border rounded-xl py-2.5 pl-10 pr-4 text-sm text-text-primary placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+              className="w-full min-h-[46px] bg-surface border border-transparent focus:border-primary/40 rounded-2xl py-2.5 pl-11 pr-4 text-sm text-text-primary placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/20 transition-colors"
             />
           </div>
           <select
             aria-label="Filter by Uganda district"
             value={districtFilter}
             onChange={(e) => setDistrictFilter(e.target.value)}
-            className="min-h-[44px] bg-surface border border-border rounded-xl px-3.5 text-sm font-medium text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+            className="min-h-[46px] bg-surface border border-transparent focus:border-primary/40 rounded-2xl px-4 text-sm font-medium text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
           >
             <option value="All">All Districts</option>
             {UGANDA_TEA_DISTRICTS.map((d) => (
@@ -326,7 +326,7 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
             </p>
           </div>
           <div>
-            <Button variant="outline" size="sm" onClick={() => setIsModalOpen(true)}>
+            <Button variant="outline" size="sm" onClick={openCreateModal}>
               Create Listing
             </Button>
           </div>
@@ -358,22 +358,22 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
                     </div>
                     <div className="text-right shrink-0 space-y-1">
                       <p className="text-base font-bold text-text-primary tabular-nums">
-                        {listing.currency || 'UGX'} {listing.price.toLocaleString()}
+                        {listing.currency || 'UGX'} {Number(listing.price ?? 0).toLocaleString()}
                       </p>
                       <Badge variant={listing.status === 'Sold' ? 'neutral' : 'success'}>
-                        {listing.status}
+                        {listing.status || 'Available'}
                       </Badge>
                     </div>
                   </div>
 
                   <p className="text-sm text-text-secondary line-clamp-2 leading-relaxed">
-                    {listing.description}
+                    {listing.description || ''}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border">
                   <div className="text-xs min-w-0">
-                    <p className="font-semibold text-text-primary truncate">{listing.authorName}</p>
+                    <p className="font-semibold text-text-primary truncate">{listing.authorName || 'Farmer'}</p>
                     <p className="text-muted">Registered Seller</p>
                   </div>
 
@@ -386,7 +386,7 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
                         type="button"
                         aria-label="Edit listing"
                         onClick={() => openEditModal(listing)}
-                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-border text-muted hover:text-text-primary hover:bg-surface-muted transition-colors cursor-pointer"
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full bg-background text-muted hover:text-text-primary hover:bg-surface-muted transition-colors cursor-pointer"
                       >
                         <Pencil size={15} />
                       </button>
@@ -412,7 +412,7 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
                           type="button"
                           aria-label="Delete listing"
                           onClick={() => setConfirmDeleteId(listing.id)}
-                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-border text-muted hover:text-danger hover:border-danger/40 transition-colors cursor-pointer"
+                          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full bg-background text-muted hover:text-danger transition-colors cursor-pointer"
                         >
                           <Trash2 size={15} />
                         </button>
@@ -454,9 +454,9 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
               <p className="font-semibold text-text-primary">{selectedListing.title}</p>
               <p className="text-text-secondary leading-relaxed">{selectedListing.description}</p>
               <div className="pt-3 border-t border-border text-xs text-muted space-y-1.5">
-                <p>Seller: <span className="font-semibold text-text-primary">{selectedListing.authorName}</span></p>
+                <p>Seller: <span className="font-semibold text-text-primary">{selectedListing.authorName || 'Farmer'}</span></p>
                 <p>District: <span className="font-semibold text-text-primary">{selectedListing.district || 'Uganda'}</span></p>
-                <p>Price: <span className="font-semibold text-primary tabular-nums">{selectedListing.currency || 'UGX'} {selectedListing.price.toLocaleString()}</span></p>
+                <p>Price: <span className="font-semibold text-primary tabular-nums">{selectedListing.currency || 'UGX'} {Number(selectedListing.price ?? 0).toLocaleString()}</span></p>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2.5">

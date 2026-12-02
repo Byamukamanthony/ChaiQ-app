@@ -241,7 +241,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
 
   const filteredFarmers = farmers.filter(
     (f) =>
-      f.displayName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (f.displayName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (f.district || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (f.phone || '').includes(searchTerm)
   );
@@ -249,7 +249,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
   const filteredCases = cases.filter(
     (c) =>
       (caseStatusFilter === 'All' || c.status === caseStatusFilter) &&
-      (c.diseaseName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      ((c.diseaseName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         (c.farmerName || '').toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
@@ -291,7 +291,10 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
         actorRole: profile.role,
         details: `Changed ${member.displayName} role to ${targetRole}`,
       });
-      setFeedback({ type: 'success', message: `${member.displayName} is now ${targetRole.replace('_', ' ')}.` });
+      setFeedback({
+        type: 'success',
+        message: `${member.displayName || 'Member'} is now ${(targetRole || 'farmer').replace(/_/g, ' ')}.`,
+      });
     } catch (err: any) {
       console.error('Toggle officer role error:', err);
       setFeedback({ type: 'error', message: err?.message || 'Unable to update member role.' });
@@ -424,7 +427,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
         <Building2 size={32} className="text-primary mx-auto" />
         <h2 className="text-lg font-bold text-text-primary">No Organisation Assigned</h2>
         <p className="text-sm text-muted max-w-md mx-auto">
-          Ask a ChaiQ platform administrator to assign your account to a Uganda tea cooperative or estate, or select an active organisation once created.
+          Select or link your Uganda tea cooperative or estate from your Profile &amp; Settings page.
         </p>
       </Card>
     );
@@ -442,6 +445,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
 
   const selectedFarmer = members.find((m) => m.uid === selectedFarmerId);
   const selectedFarmerFarms = farms.filter((f) => f.farmerId === selectedFarmerId);
+  const selectedFarmerObservations = observations.filter((o) => o.farmerId === selectedFarmerId);
 
   return (
     <div className="space-y-6 pb-20">
@@ -457,20 +461,6 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {profile.role === 'super_admin' && organisations.length > 1 && (
-            <select
-              aria-label="Switch organisation"
-              value={selectedOrgId}
-              onChange={(e) => setSelectedOrgId(e.target.value)}
-              className="min-h-[40px] bg-surface border border-border rounded-xl px-3 text-xs font-semibold text-text-primary"
-            >
-              {organisations.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-          )}
           <Button size="sm" onClick={() => setShowVisitModal(true)}>
             <Plus size={16} />
             <span>Log Field Visit</span>
@@ -590,12 +580,12 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
                       {observations.slice(0, 5).map((obs) => (
                         <div key={obs.id} className="py-2.5 flex items-center justify-between gap-3">
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold text-text-primary truncate">{obs.diseaseName}</p>
+                            <p className="text-sm font-semibold text-text-primary truncate">{obs.diseaseName || 'Observation'}</p>
                             <p className="text-xs text-muted truncate">
-                              {obs.farmerName} · {obs.farmName || obs.district || 'Uganda'}
+                              {obs.farmerName || 'Farmer'} · {obs.farmName || obs.district || 'Uganda'}
                             </p>
                           </div>
-                          <Badge variant={obs.severity.toLowerCase() as any}>{obs.severity}</Badge>
+                          <Badge variant={(obs.severity || 'Low').toLowerCase() as any}>{obs.severity || 'Low'}</Badge>
                         </div>
                       ))}
                     </div>
@@ -689,6 +679,25 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
                         ))
                       )}
                     </div>
+                    <div className="space-y-2 pt-2 border-t border-border">
+                      <p className="text-xs font-semibold text-text-secondary">
+                        Recent Observations ({selectedFarmerObservations.length})
+                      </p>
+                      {selectedFarmerObservations.length === 0 ? (
+                        <p className="text-xs text-muted">No leaf scans recorded yet.</p>
+                      ) : (
+                        selectedFarmerObservations.slice(0, 4).map((obs) => (
+                          <div key={obs.id} className="p-2.5 rounded-xl bg-background border border-border text-xs flex items-center justify-between gap-2">
+                            <span className="font-semibold text-text-primary truncate">
+                              {obs.diseaseName || 'Observation'}
+                            </span>
+                            <Badge variant={(obs.severity || 'Low').toLowerCase() as any}>
+                              {obs.severity || 'Low'}
+                            </Badge>
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
                 )}
               </Card>
@@ -724,9 +733,9 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
                       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold text-text-primary">{item.diseaseName}</span>
-                            <Badge variant={item.severity.toLowerCase() as any}>{item.severity}</Badge>
-                            <Badge variant={item.status === 'Resolved' ? 'success' : 'neutral'}>{item.status}</Badge>
+                            <span className="text-sm font-bold text-text-primary">{item.diseaseName || 'Observation'}</span>
+                            <Badge variant={(item.severity || 'Low').toLowerCase() as any}>{item.severity || 'Low'}</Badge>
+                            <Badge variant={item.status === 'Resolved' ? 'success' : 'neutral'}>{item.status || 'Open'}</Badge>
                           </div>
                           <p className="text-xs text-muted">
                             Farmer: {item.farmerName || 'Farmer'} · {item.farmName || item.district || 'Uganda'}
@@ -830,37 +839,39 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
                 {members.length === 0 ? (
                   <p className="text-sm text-muted py-6 text-center">No members affiliated with this organisation yet.</p>
                 ) : (
-                  members.map((m) => (
+                  members.map((m) => {
+                    const memberRole = m.role || 'farmer';
+                    return (
                     <div key={m.uid} className="py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <p className="text-sm font-bold text-text-primary">{m.displayName}</p>
+                        <p className="text-sm font-bold text-text-primary">{m.displayName || 'Member'}</p>
                         <p className="text-xs text-muted">
-                          {m.email} · {m.district || 'Uganda'}
+                          {m.email || 'No email'} · {m.district || 'Uganda'}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge variant={m.role === 'farmer' ? 'neutral' : 'success'}>
-                          {m.role.replace('_', ' ')}
+                        <Badge variant={memberRole === 'farmer' ? 'neutral' : 'success'}>
+                          {memberRole.replace(/_/g, ' ')}
                         </Badge>
-                        {(profile.role === 'org_admin' || profile.role === 'super_admin') &&
-                          m.role !== 'org_admin' &&
-                          m.role !== 'super_admin' && (
+                        {profile.role === 'org_admin' &&
+                          memberRole !== 'org_admin' && (
                             <Button
                               size="sm"
                               variant="outline"
                               onClick={() =>
                                 handleToggleOfficerRole(
                                   m,
-                                  m.role === 'farmer' ? 'field_officer' : 'farmer'
+                                  memberRole === 'farmer' ? 'field_officer' : 'farmer'
                                 )
                               }
                             >
-                              {m.role === 'farmer' ? 'Promote to Officer' : 'Set as Farmer'}
+                              {memberRole === 'farmer' ? 'Promote to Officer' : 'Set as Farmer'}
                             </Button>
                           )}
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </Card>

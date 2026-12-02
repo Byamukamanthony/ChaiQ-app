@@ -1,4 +1,4 @@
-export type UserRole = 'farmer' | 'field_officer' | 'org_admin' | 'super_admin';
+export type UserRole = 'farmer' | 'field_officer' | 'org_admin';
 export type SupportedLanguage = 'English' | 'Luganda' | 'Runyankore' | 'Swahili';
 export type SeverityLevel = 'Low' | 'Medium' | 'High';
 export type ObservationStatus = 'Open' | 'In Treatment' | 'Follow-up Due' | 'Resolved' | 'Escalated';
@@ -165,6 +165,14 @@ export interface WeatherData {
   location: string;
   advice: string;
   updatedAt: string;
+  soilMoisturePct?: number;
+  soilTempC?: number;
+  soilPh?: number;
+  nitrogenLevel?: 'Low' | 'Good' | 'Optimal';
+  soilNitrogenGkg?: number;
+  elevationM?: number;
+  precipitationMm?: number;
+  locationSource?: 'gps' | 'district';
 }
 
 export interface AuditLogEntry {

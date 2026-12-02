@@ -1,16 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
+  Bell,
   Calendar,
   CheckCircle2,
   ChevronRight,
-  Sparkles,
+  Lightbulb,
 } from 'lucide-react';
 import {
+  AlertItem,
   CropObservation,
   Farm,
   FollowUpOutcome,
   FollowUpRecord,
+  WeatherData,
 } from '../../types/agritech';
 import { db, doc, updateDoc, Timestamp } from '../../lib/firebase';
 import Card from '../Card';
@@ -22,7 +26,11 @@ interface FarmerAnalyticsViewProps {
   farms?: Farm[];
   observations: CropObservation[];
   followUps: FollowUpRecord[];
+  alerts: AlertItem[];
+  weather?: WeatherData | null;
   onOpenObservation: (obs: CropObservation) => void;
+  onNavigateAlerts: () => void;
+  onNavigateEditSoil?: () => void;
   onStartScan: () => void;
 }
 
@@ -30,7 +38,11 @@ export default function FarmerAnalyticsView({
   farms = [],
   observations,
   followUps,
+  alerts,
+  weather = null,
   onOpenObservation,
+  onNavigateAlerts,
+  onNavigateEditSoil,
   onStartScan,
 }: FarmerAnalyticsViewProps) {
   const [historyFilter, setHistoryFilter] = useState<'All' | 'High' | 'Medium' | 'Low'>('All');
@@ -39,11 +51,13 @@ export default function FarmerAnalyticsView({
   const [selectedDayIndex, setSelectedDayIndex] = useState<number>(6);
 
   const primaryFarm = farms[0];
-  const baseHealth = primaryFarm?.healthScore ?? 85;
+  const baseHealth = primaryFarm?.healthScore;
+  const hasTrendData = observations.length > 0 || baseHealth !== undefined;
 
   const weeklySeries = useMemo(() => {
     const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const now = new Date();
+    const fallbackAnchor = baseHealth ?? 75;
     const days = Array.from({ length: 7 }, (_, i) => {
       const d = new Date();
       d.setDate(now.getDate() - (6 - i));
@@ -52,7 +66,8 @@ export default function FarmerAnalyticsView({
         label: dayLabel,
         fullDate: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
         dateKey: d.toDateString(),
-        score: baseHealth,
+        score: fallbackAnchor,
+        totalObsScore: 0,
         count: 0,
       };
     });
@@ -63,12 +78,20 @@ export default function FarmerAnalyticsView({
       const idx = days.findIndex((d) => d.dateKey === dt.toDateString());
       if (idx !== -1) {
         days[idx].count += 1;
-        const delta = obs.severity === 'Low' ? 4 : obs.severity === 'Medium' ? -4 : -10;
-        days[idx].score = Math.max(35, Math.min(98, days[idx].score + delta));
+        const obsScore = obs.severity === 'Low' ? 92 : obs.severity === 'Medium' ? 65 : 38;
+        days[idx].totalObsScore += obsScore;
       }
     });
 
-    return days;
+    return days.map((d) => ({
+      ...d,
+      score:
+        d.count > 0
+          ? Math.round(d.totalObsScore / d.count)
+          : baseHealth !== undefined
+          ? baseHealth
+          : 75,
+    }));
   }, [observations, baseHealth]);
 
   const chartPoints = useMemo(() => {
@@ -97,28 +120,38 @@ export default function FarmerAnalyticsView({
     return `${pathD} L ${last.x} 106 L ${first.x} 106 Z`;
   }, [pathD, chartPoints]);
 
+  const topAlert = alerts[0];
   const filteredObservations = observations.filter(
     (o) => historyFilter === 'All' || o.severity === historyFilter
   );
 
   const healthyCount = observations.filter(
-    (o) => o.diseaseName.toLowerCase().includes('healthy') || o.severity === 'Low'
+    (o) => (o.diseaseName || '').toLowerCase().includes('healthy') || o.severity === 'Low'
   ).length;
-  const healthPct = observations.length > 0 ? Math.round((healthyCount / observations.length) * 100) : baseHealth;
+  const healthPct: number | null =
+    observations.length > 0
+      ? Math.round((healthyCount / observations.length) * 100)
+      : baseHealth ?? null;
 
-  const nitrogenStatus = primaryFarm?.nitrogenLevel || 'Good';
-  const soilPh = primaryFarm?.soilPh ?? 5.4;
-  const soilMoisture = primaryFarm?.soilMoisture ?? 38;
+  const hasFarmNitrogen = Boolean(primaryFarm?.nitrogenLevel);
+  const hasFarmPh = primaryFarm?.soilPh !== undefined;
+  const hasFarmMoisture = primaryFarm?.soilMoisture !== undefined;
+
+  const nitrogenStatus = primaryFarm?.nitrogenLevel ?? weather?.nitrogenLevel;
+  const soilPh = primaryFarm?.soilPh ?? weather?.soilPh;
+  const soilMoisture = primaryFarm?.soilMoisture ?? weather?.soilMoisturePct;
   const pendingFollowUpsCount = followUps.filter((f) => f.outcome === 'Pending').length;
 
   const insightCopy =
-    soilMoisture < 35
+    soilMoisture !== undefined && soilMoisture < 35
       ? `Soil moisture on ${primaryFarm?.name || 'your farm'} is at ${soilMoisture}%. Prioritize mulching young tea rows and early morning irrigation.`
-      : soilPh < 4.5 || soilPh > 5.8
+      : soilPh !== undefined && (soilPh < 4.5 || soilPh > 5.8)
       ? `Soil pH (${soilPh}) is outside the ideal 4.5–5.8 tea range. Plan a soil amendment review with your extension officer.`
       : pendingFollowUpsCount > 0
       ? `${pendingFollowUpsCount} post-treatment follow-up check(s) pending. Record field recovery outcomes below to keep plot health accurate.`
-      : 'Schedule post-plucking canopy checks on shaded plots every 7 days and log follow-ups after organic or copper treatments.';
+      : observations.length > 0
+      ? `Based on ${observations.length} recorded leaf scan(s), continue weekly canopy checks on shaded plots and log follow-up recovery.`
+      : 'Register your farm soil readings or run a ChaiQ leaf scan to unlock live crop-health insights.';
 
   const activeDay = chartPoints[selectedDayIndex] || chartPoints[chartPoints.length - 1];
 
@@ -150,7 +183,17 @@ export default function FarmerAnalyticsView({
           <p className="text-xs font-medium text-muted">Field Analytics</p>
           <h1 className="text-2xl font-bold text-text-primary tracking-tight">Crop Health</h1>
         </div>
-
+        <button
+          type="button"
+          aria-label="View alerts"
+          onClick={onNavigateAlerts}
+          className="w-11 h-11 rounded-full bg-surface flex items-center justify-center text-text-primary hover:bg-surface-muted relative cursor-pointer"
+        >
+          <Bell size={19} />
+          {alerts.length > 0 && (
+            <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-danger" />
+          )}
+        </button>
       </div>
 
       {/* Canopy Health Trend Card */}
@@ -159,58 +202,120 @@ export default function FarmerAnalyticsView({
           <div>
             <h2 className="text-sm font-bold text-text-primary">Canopy Health Trend</h2>
             <p className="text-xs text-muted tabular-nums">
-              {activeDay
+              {hasTrendData && activeDay
                 ? `${activeDay.fullDate} · ${activeDay.score}% score (${activeDay.count} scan${activeDay.count === 1 ? '' : 's'})`
                 : 'Last 7 days'}
             </p>
           </div>
           <div className="text-right shrink-0">
-            <p className="text-lg font-bold text-primary tabular-nums">{healthPct}%</p>
+            <p className="text-lg font-bold text-primary tabular-nums">
+              {healthPct !== null ? `${healthPct}%` : '--'}
+            </p>
             <p className="text-[11px] text-muted tabular-nums">{observations.length} scans</p>
           </div>
         </div>
 
-        <div className="w-full overflow-hidden">
-          <svg viewBox="0 0 320 112" className="w-full h-32">
-            <defs>
-              <linearGradient id="chaiqCurveFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#3C9452" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="#3C9452" stopOpacity="0.01" />
-              </linearGradient>
-            </defs>
-            <path d={areaD} fill="url(#chaiqCurveFill)" />
-            <path d={pathD} fill="none" stroke="var(--brand-primary)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-            {chartPoints.map((p, idx) => (
-              <circle
-                key={idx}
-                cx={p.x}
-                cy={p.y}
-                r={selectedDayIndex === idx ? 5 : 3.5}
-                onClick={() => setSelectedDayIndex(idx)}
-                className={selectedDayIndex === idx ? 'fill-primary cursor-pointer' : 'fill-surface cursor-pointer'}
-                stroke="var(--brand-primary)"
-                strokeWidth="2"
-              />
-            ))}
-          </svg>
-          <div className="grid grid-cols-7 text-center text-[11px] font-medium pt-1">
-            {weeklySeries.map((d, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => setSelectedDayIndex(i)}
-                className={`py-1 rounded-md cursor-pointer transition-colors ${
-                  selectedDayIndex === i
-                    ? 'text-primary font-bold bg-accent/70'
-                    : 'text-muted hover:text-text-primary'
-                }`}
-              >
-                {d.label}
-              </button>
-            ))}
+        {hasTrendData ? (
+          <div className="w-full overflow-hidden">
+            <svg viewBox="0 0 320 112" className="w-full h-32">
+              <defs>
+                <linearGradient id="chaiqCurveFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#3C9452" stopOpacity="0.22" />
+                  <stop offset="100%" stopColor="#3C9452" stopOpacity="0.01" />
+                </linearGradient>
+              </defs>
+              <path d={areaD} fill="url(#chaiqCurveFill)" />
+              <path d={pathD} fill="none" stroke="var(--brand-primary)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+              {chartPoints.map((p, idx) => (
+                <circle
+                  key={idx}
+                  cx={p.x}
+                  cy={p.y}
+                  r={selectedDayIndex === idx ? 5 : 3.5}
+                  onClick={() => setSelectedDayIndex(idx)}
+                  className={selectedDayIndex === idx ? 'fill-primary cursor-pointer' : 'fill-surface cursor-pointer'}
+                  stroke="var(--brand-primary)"
+                  strokeWidth="2"
+                />
+              ))}
+            </svg>
+            <div className="grid grid-cols-7 text-center text-[11px] font-medium pt-1">
+              {weeklySeries.map((d, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => setSelectedDayIndex(i)}
+                  className={`py-1 rounded-md cursor-pointer transition-colors ${
+                    selectedDayIndex === i
+                      ? 'text-primary font-bold bg-accent/70'
+                      : 'text-muted hover:text-text-primary'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="rounded-2xl bg-background p-5 text-center space-y-2.5">
+            <p className="text-xs text-muted">
+              No leaf scans or farm health scores recorded yet. Scan a tea leaf to begin live tracking.
+            </p>
+            <Button size="sm" onClick={onStartScan}>
+              Start Leaf Scan
+            </Button>
+          </div>
+        )}
       </Card>
+
+      {/* Regional Advisory Banner (Live Firestore Alerts Only) */}
+      {topAlert ? (
+        <div className="rounded-[24px] bg-amber-500/10 dark:bg-amber-950/35 p-5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[#B45309] dark:text-amber-300 min-w-0">
+              <AlertTriangle size={17} className="shrink-0" />
+              <span className="text-sm font-bold truncate">{topAlert.title}</span>
+            </div>
+            <Badge
+              variant={
+                topAlert.type === 'danger'
+                  ? 'danger'
+                  : topAlert.type === 'warning'
+                  ? 'warning'
+                  : 'info'
+              }
+            >
+              {topAlert.category || topAlert.type}
+            </Badge>
+          </div>
+          <p className="text-xs text-[#78350F] dark:text-amber-200/90 leading-relaxed">
+            {topAlert.message}
+          </p>
+          <button
+            type="button"
+            onClick={onNavigateAlerts}
+            className="text-xs font-semibold text-[#B45309] dark:text-amber-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
+          >
+            <span>View All Alerts ({alerts.length})</span>
+            <ChevronRight size={14} />
+          </button>
+        </div>
+      ) : (
+        <Card className="p-5 flex items-center justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <p className="text-sm font-bold text-text-primary">Regional Advisories</p>
+            <p className="text-xs text-muted">No active pest or weather advisories posted right now.</p>
+          </div>
+          <button
+            type="button"
+            onClick={onNavigateAlerts}
+            className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-1 shrink-0 cursor-pointer"
+          >
+            <span>Open Alerts</span>
+            <ChevronRight size={14} />
+          </button>
+        </Card>
+      )}
 
       {/* Soil Composition 3-column card */}
       <Card className="p-5 space-y-3">
@@ -218,49 +323,79 @@ export default function FarmerAnalyticsView({
           <div>
             <h2 className="text-sm font-bold text-text-primary">Soil & Canopy Baseline</h2>
             <span className="text-xs text-muted">
-              {primaryFarm ? primaryFarm.name : 'Tea Target Range'}
+              {primaryFarm
+                ? primaryFarm.name
+                : weather?.location
+                ? `Live area baseline · ${weather.location}`
+                : 'No farm registered yet'}
             </span>
           </div>
+          {onNavigateEditSoil && (
+            <button
+              type="button"
+              onClick={onNavigateEditSoil}
+              className="min-h-[34px] px-2.5 text-xs font-semibold text-primary hover:underline cursor-pointer"
+            >
+              {primaryFarm ? 'Update Soil' : 'Add Farm'}
+            </button>
+          )}
         </div>
         <div className="grid grid-cols-3 gap-2.5">
           <div className="rounded-2xl bg-background p-3.5 space-y-1.5">
             <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
               N
             </span>
-            <p className="text-sm font-bold text-text-primary">{nitrogenStatus}</p>
-            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-              {nitrogenStatus === 'Low' ? 'Apply NPK' : 'Healthy'}
+            <p className="text-sm font-bold text-text-primary">
+              {nitrogenStatus || '--'}
+              {!hasFarmNitrogen && weather?.soilNitrogenGkg !== undefined && (
+                <span className="block text-[10px] font-medium text-muted tabular-nums">
+                  {weather.soilNitrogenGkg} g/kg
+                </span>
+              )}
+            </p>
+            <p className="text-[11px] font-semibold text-muted">
+              {nitrogenStatus
+                ? `${nitrogenStatus === 'Low' ? 'Apply NPK' : 'Healthy'}${!hasFarmNitrogen ? ' · Area' : ''}`
+                : 'Not logged'}
             </p>
           </div>
           <div className="rounded-2xl bg-background p-3.5 space-y-1.5">
             <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-bold">
               pH
             </span>
-            <p className="text-sm font-bold text-text-primary tabular-nums">{soilPh}</p>
-            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-              {soilPh >= 4.5 && soilPh <= 5.8 ? 'Optimal' : 'Check Lime'}
+            <p className="text-sm font-bold text-text-primary tabular-nums">
+              {soilPh !== undefined ? soilPh : '--'}
+            </p>
+            <p className="text-[11px] font-semibold text-muted">
+              {soilPh !== undefined
+                ? `${soilPh >= 4.5 && soilPh <= 5.8 ? 'Optimal' : 'Check Lime'}${!hasFarmPh ? ' · Area' : ''}`
+                : 'Not logged'}
             </p>
           </div>
           <div className="rounded-2xl bg-background p-3.5 space-y-1.5">
             <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
               H2O
             </span>
-            <p className="text-sm font-bold text-text-primary tabular-nums">{soilMoisture}%</p>
-            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-              {soilMoisture < 35 ? 'Low Level' : 'Good'}
+            <p className="text-sm font-bold text-text-primary tabular-nums">
+              {soilMoisture !== undefined ? `${soilMoisture}%` : '--'}
+            </p>
+            <p className="text-[11px] font-semibold text-muted">
+              {soilMoisture !== undefined
+                ? `${soilMoisture < 35 ? 'Low Level' : 'Good'}${!hasFarmMoisture ? ' · Area' : ''}`
+                : 'Not logged'}
             </p>
           </div>
         </div>
       </Card>
 
-      {/* Dark Insight Callout */}
-      <div className="rounded-[24px] bg-dark-card text-white p-5 flex items-start gap-3.5">
-        <div className="w-10 h-10 rounded-full bg-white/10 text-lime flex items-center justify-center shrink-0">
-          <Sparkles size={18} />
+      {/* Tea Botanical Insight Callout */}
+      <div className="rounded-[24px] bg-[#133A22] dark:bg-[#142D1E] text-white p-5 flex items-start gap-3.5">
+        <div className="w-10 h-10 rounded-full bg-[#BCE836] text-[#133A22] flex items-center justify-center shrink-0">
+          <Lightbulb size={19} strokeWidth={2.2} />
         </div>
         <div className="space-y-1 min-w-0">
-          <span className="text-xs font-bold text-lime block">Insight</span>
-          <p className="text-xs text-white/80 leading-relaxed">{insightCopy}</p>
+          <span className="text-xs font-bold text-[#BCE836] block">Insight</span>
+          <p className="text-xs text-white/85 leading-relaxed">{insightCopy}</p>
         </div>
       </div>
 
@@ -388,15 +523,15 @@ export default function FarmerAnalyticsView({
                       </div>
                     )}
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-text-primary truncate">{obs.diseaseName}</p>
+                      <p className="text-sm font-bold text-text-primary truncate">{obs.diseaseName || 'Observation'}</p>
                       <p className="text-xs text-muted truncate">
                         {obs.farmName || obs.district || 'Uganda'} · {dt} ·{' '}
-                        <span className="tabular-nums">{obs.confidence}%</span>
+                        <span className="tabular-nums">{obs.confidence ?? '--'}%</span>
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <Badge variant={obs.severity.toLowerCase() as any}>{obs.severity}</Badge>
+                    <Badge variant={(obs.severity || 'Low').toLowerCase() as any}>{obs.severity || 'Low'}</Badge>
                     <ChevronRight size={16} className="text-muted" />
                   </div>
                 </button>

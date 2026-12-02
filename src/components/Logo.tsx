@@ -35,7 +35,7 @@ export default function Logo({
     <div className={cn('inline-flex items-center gap-2.5 shrink-0', className)}>
       <div
         className={cn(
-          'bg-white border border-border flex items-center justify-center shrink-0 overflow-hidden',
+          'bg-white flex items-center justify-center shrink-0 overflow-hidden',
           boxSizes[size]
         )}
       >

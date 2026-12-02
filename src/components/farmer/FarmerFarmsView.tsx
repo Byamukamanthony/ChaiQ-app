@@ -57,7 +57,7 @@ const plotSchema = z.object({
   teaVariety: z.string().min(1).max(80),
   areaAcres: z.number().positive('Area must be greater than 0').max(10000),
   growthStage: z.string().min(1).max(80),
-  healthScore: z.number().min(0).max(100),
+  healthScore: z.number().min(0).max(100).optional(),
 });
 
 const soilSchema = z.object({
@@ -134,41 +134,45 @@ export default function FarmerFarmsView({
     district: profile.district || 'Kabarole',
     subCounty: profile.subCounty || '',
     parish: '',
-    acreage: '2.5',
-    elevationMeters: '1500',
+    acreage: '',
+    elevationMeters: '',
   });
 
   const [plotForm, setPlotForm] = useState({
     name: '',
     teaVariety: UGANDA_TEA_VARIETIES[0] as string,
-    areaAcres: '1.0',
+    areaAcres: '',
     growthStage: TEA_GROWTH_STAGES[0] as string,
-    healthScore: '90',
+    healthScore: '',
   });
 
   const [soilForm, setSoilForm] = useState({
-    soilMoisture: '38',
-    soilPh: '5.4',
+    soilMoisture: '',
+    soilPh: '',
     nitrogenLevel: 'Good' as 'Low' | 'Good' | 'Optimal',
-    healthScore: '88',
+    healthScore: '',
   });
 
   const openSoilModal = (farm: Farm) => {
     setSoilForm({
-      soilMoisture: String(farm.soilMoisture ?? 38),
-      soilPh: String(farm.soilPh ?? 5.4),
+      soilMoisture: farm.soilMoisture !== undefined ? String(farm.soilMoisture) : '',
+      soilPh: farm.soilPh !== undefined ? String(farm.soilPh) : '',
       nitrogenLevel: farm.nitrogenLevel || 'Good',
-      healthScore: String(farm.healthScore ?? 88),
+      healthScore: farm.healthScore !== undefined ? String(farm.healthScore) : '',
     });
     setSoilModalFarm(farm);
   };
 
   useEffect(() => {
-    if (autoOpenSoil && farms.length > 0 && !soilModalFarm) {
+    if (!autoOpenSoil) return;
+    if (farms.length > 0 && !soilModalFarm) {
       openSoilModal(farms[0]);
       onSoilOpened?.();
+    } else if (farms.length === 0 && !showFarmModal) {
+      openAddFarmModal();
+      onSoilOpened?.();
     }
-  }, [autoOpenSoil, farms, soilModalFarm, onSoilOpened]);
+  }, [autoOpenSoil, farms, soilModalFarm, showFarmModal, onSoilOpened]);
 
   const openAddFarmModal = () => {
     setEditingFarm(null);
@@ -177,8 +181,8 @@ export default function FarmerFarmsView({
       district: profile.district || 'Kabarole',
       subCounty: profile.subCounty || '',
       parish: '',
-      acreage: '2.5',
-      elevationMeters: '1500',
+      acreage: '',
+      elevationMeters: '',
     });
     setShowFarmModal(true);
   };
@@ -190,7 +194,7 @@ export default function FarmerFarmsView({
       district: farm.district || profile.district || 'Kabarole',
       subCounty: farm.subCounty || '',
       parish: farm.parish || '',
-      acreage: String(farm.acreage ?? 1),
+      acreage: String(farm.acreage ?? ''),
       elevationMeters: farm.elevationMeters !== undefined ? String(farm.elevationMeters) : '',
     });
     setShowFarmModal(true);
@@ -201,9 +205,9 @@ export default function FarmerFarmsView({
     setPlotForm({
       name: '',
       teaVariety: UGANDA_TEA_VARIETIES[0] as string,
-      areaAcres: '1.0',
+      areaAcres: '',
       growthStage: TEA_GROWTH_STAGES[0] as string,
-      healthScore: '90',
+      healthScore: '',
     });
     setPlotModalFarmId(farmId);
   };
@@ -213,9 +217,9 @@ export default function FarmerFarmsView({
     setPlotForm({
       name: plot.name,
       teaVariety: plot.teaVariety || (UGANDA_TEA_VARIETIES[0] as string),
-      areaAcres: String(plot.areaAcres ?? 1),
+      areaAcres: String(plot.areaAcres ?? ''),
       growthStage: plot.growthStage || (TEA_GROWTH_STAGES[0] as string),
-      healthScore: String(plot.healthScore ?? 90),
+      healthScore: plot.healthScore !== undefined ? String(plot.healthScore) : '',
     });
     setPlotModalFarmId(plot.farmId);
   };
@@ -237,13 +241,14 @@ export default function FarmerFarmsView({
         updatedAt: Timestamp.now(),
       };
 
+      const safeRole = profile.role || 'farmer';
       const targetOrgId = parsed.organisationId || '';
       const orgChanged = targetOrgId !== (profile.organisationId || '');
-      if (profile.role === 'farmer' || !orgChanged) {
+      if (safeRole === 'farmer' || !orgChanged) {
         if (targetOrgId) {
           updates.organisationId = targetOrgId;
           updates.organisationName = selectedOrg?.name || '';
-        } else if (profile.role === 'farmer' && profile.organisationId) {
+        } else if (safeRole === 'farmer' && profile.organisationId) {
           updates.organisationId = '';
           updates.organisationName = '';
         }
@@ -256,7 +261,7 @@ export default function FarmerFarmsView({
         entityType: 'user',
         entityId: profile.uid,
         organisationId: targetOrgId || undefined,
-        actorRole: profile.role,
+        actorRole: safeRole,
         details: `Updated farmer profile (${parsed.district}, Uganda)`,
       });
       setFeedback({ type: 'success', message: 'Farmer registration profile saved.' });
@@ -312,14 +317,10 @@ export default function FarmerFarmsView({
       } else {
         const payload: Record<string, any> = {
           farmerId: profile.uid,
-          farmerName: profile.displayName,
+          farmerName: profile.displayName || 'Tea Farmer',
           name: parsed.name,
           district: parsed.district,
           acreage: parsed.acreage,
-          soilMoisture: 38,
-          soilPh: 5.4,
-          nitrogenLevel: 'Good',
-          healthScore: 88,
           createdAt: Timestamp.now(),
           updatedAt: Timestamp.now(),
         };
@@ -399,24 +400,31 @@ export default function FarmerFarmsView({
     setFeedback(null);
     try {
       const areaParsed = parseFloat(plotForm.areaAcres);
-      const healthParsed = parseFloat(plotForm.healthScore);
+      const hasHealthInput = plotForm.healthScore.trim() !== '';
+      const healthParsed = hasHealthInput ? parseFloat(plotForm.healthScore) : undefined;
 
       const parsed = plotSchema.parse({
         name: plotForm.name,
         teaVariety: plotForm.teaVariety,
         areaAcres: Number.isFinite(areaParsed) ? areaParsed : 0,
         growthStage: plotForm.growthStage,
-        healthScore: Number.isFinite(healthParsed) ? Math.round(healthParsed) : 90,
+        healthScore:
+          healthParsed !== undefined && Number.isFinite(healthParsed)
+            ? Math.round(healthParsed)
+            : undefined,
       });
 
       if (editingPlot) {
-        await updateDoc(doc(db, `farms/${plotModalFarmId}/plots`, editingPlot.id), {
+        const plotUpdates: Record<string, any> = {
           name: parsed.name,
           teaVariety: parsed.teaVariety,
           areaAcres: parsed.areaAcres,
           growthStage: parsed.growthStage,
-          healthScore: parsed.healthScore,
-        });
+        };
+        if (parsed.healthScore !== undefined) {
+          plotUpdates.healthScore = parsed.healthScore;
+        }
+        await updateDoc(doc(db, `farms/${plotModalFarmId}/plots`, editingPlot.id), plotUpdates);
         setPlotModalFarmId(null);
         setEditingPlot(null);
         setFeedback({ type: 'success', message: `Tea block "${parsed.name}" updated.` });
@@ -429,9 +437,11 @@ export default function FarmerFarmsView({
           teaVariety: parsed.teaVariety,
           areaAcres: parsed.areaAcres,
           growthStage: parsed.growthStage,
-          healthScore: parsed.healthScore,
           createdAt: Timestamp.now(),
         };
+        if (parsed.healthScore !== undefined) {
+          payload.healthScore = parsed.healthScore;
+        }
         if (targetFarm?.organisationId || profile.organisationId) {
           payload.organisationId = targetFarm?.organisationId || profile.organisationId;
         }
@@ -538,8 +548,19 @@ export default function FarmerFarmsView({
                         <span className="tabular-nums">{farm.acreage} acres</span>
                       </div>
                     </div>
-                    <Badge variant="success" className="tabular-nums shrink-0">
-                      {farm.healthScore ?? 88}% Health
+                    <Badge
+                      variant={
+                        farm.healthScore === undefined
+                          ? 'neutral'
+                          : farm.healthScore >= 75
+                          ? 'success'
+                          : farm.healthScore >= 50
+                          ? 'warning'
+                          : 'danger'
+                      }
+                      className="tabular-nums shrink-0"
+                    >
+                      {farm.healthScore !== undefined ? `${farm.healthScore}% Health` : 'Unassessed'}
                     </Badge>
                   </div>
 
@@ -547,13 +568,22 @@ export default function FarmerFarmsView({
                   <div className="flex items-center justify-between gap-2 text-xs bg-background rounded-2xl px-3.5 py-2.5">
                     <div className="flex flex-wrap items-center gap-3 text-text-secondary tabular-nums">
                       <span>
-                        Moisture: <strong className="text-text-primary">{farm.soilMoisture ?? 38}%</strong>
+                        Moisture:{' '}
+                        <strong className="text-text-primary">
+                          {farm.soilMoisture !== undefined ? `${farm.soilMoisture}%` : 'Not logged'}
+                        </strong>
                       </span>
                       <span>
-                        pH: <strong className="text-text-primary">{farm.soilPh ?? 5.4}</strong>
+                        pH:{' '}
+                        <strong className="text-text-primary">
+                          {farm.soilPh !== undefined ? farm.soilPh : '--'}
+                        </strong>
                       </span>
                       <span>
-                        N: <strong className="text-text-primary">{farm.nitrogenLevel || 'Good'}</strong>
+                        N:{' '}
+                        <strong className="text-text-primary">
+                          {farm.nitrogenLevel || '--'}
+                        </strong>
                       </span>
                     </div>
                     <button
@@ -642,7 +672,7 @@ export default function FarmerFarmsView({
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                               <span className="font-bold text-primary tabular-nums">
-                                {plot.healthScore ?? 90}%
+                                {plot.healthScore !== undefined ? `${plot.healthScore}%` : '--'}
                               </span>
                               <button
                                 type="button"
@@ -690,7 +720,7 @@ export default function FarmerFarmsView({
             <h2 className="text-base font-bold text-text-primary">Farmer Registration Details</h2>
             <p className="text-xs text-muted">Keep your district and cooperative affiliation up to date</p>
           </div>
-          <Badge variant="info">{profile.role.replace('_', ' ')}</Badge>
+          <Badge variant="info">{(profile?.role || 'farmer').replace(/_/g, ' ')}</Badge>
         </div>
 
         <form onSubmit={handleSaveProfile} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -761,7 +791,7 @@ export default function FarmerFarmsView({
             <div className="relative">
               <Building2 size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
               <select
-                disabled={profile.role !== 'farmer'}
+                disabled={(profile.role || 'farmer') !== 'farmer'}
                 value={profileForm.organisationId}
                 onChange={(e) => setProfileForm({ ...profileForm, organisationId: e.target.value })}
                 className="w-full min-h-[44px] bg-surface border border-border rounded-xl pl-9 pr-3 text-sm text-text-primary disabled:opacity-65 focus:outline-none focus:ring-2 focus:ring-primary/30"
@@ -1033,15 +1063,17 @@ export default function FarmerFarmsView({
                   </select>
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-text-secondary">Health Score (%)</label>
+                  <label className="text-xs font-semibold text-text-secondary">
+                    Health Score (%) <span className="text-muted font-normal">Optional</span>
+                  </label>
                   <input
-                    required
                     type="number"
                     min="0"
                     max="100"
+                    placeholder="e.g. 85"
                     value={plotForm.healthScore}
                     onChange={(e) => setPlotForm({ ...plotForm, healthScore: e.target.value })}
-                    className="w-full min-h-[44px] bg-surface border border-border rounded-xl px-3.5 text-sm text-text-primary tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/30"
+                    className="w-full min-h-[44px] bg-surface border border-border rounded-xl px-3.5 text-sm text-text-primary placeholder:text-muted tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/30"
                   />
                 </div>
               </div>

@@ -134,20 +134,21 @@ export async function analyzeAndSaveObservation(
   followUpDateObj.setDate(followUpDateObj.getDate() + (aiResult.followUpDays || 7));
   const followUpDate = followUpDateObj.toISOString().split('T')[0];
 
-  const isHealthy = aiResult.diseaseName.toLowerCase().includes('healthy');
+  const safeDiseaseName = aiResult.diseaseName || 'Tea Observation';
+  const isHealthy = safeDiseaseName.toLowerCase().includes('healthy');
   const initialStatus = isHealthy ? 'Resolved' : 'Open';
 
   const observationPayload: Record<string, any> = {
     farmerId: ctx.profile.uid,
-    farmerName: ctx.profile.displayName,
+    farmerName: ctx.profile.displayName || 'Tea Farmer',
     district: ctx.profile.district || 'Kabarole',
     clientOfflineId: offlineId,
-    diseaseName: aiResult.diseaseName,
+    diseaseName: safeDiseaseName,
     affectedArea: aiResult.affectedArea || 'Leaves',
     cause: aiResult.cause || 'Unknown',
-    confidence: Math.round(aiResult.confidence),
-    severity: aiResult.severity,
-    recommendedAction: aiResult.recommendedAction,
+    confidence: Math.round(aiResult.confidence ?? 80),
+    severity: aiResult.severity || 'Low',
+    recommendedAction: aiResult.recommendedAction || '',
     treatmentSteps: aiResult.treatmentSteps?.slice(0, 10) || [],
     imageDataUrl: compressed.dataUrl.slice(0, 340000),
     status: initialStatus,
