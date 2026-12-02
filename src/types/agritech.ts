@@ -51,6 +51,10 @@ export interface Farm {
   elevationMeters?: number;
   soilMoisture?: number;
   soilPh?: number;
+  airTempC?: number;
+  soilTempC?: number;
+  humidityPct?: number;
+  rainfallMm?: number;
   nitrogenLevel?: 'Low' | 'Good' | 'Optimal';
   healthScore?: number;
   createdAt: any;
