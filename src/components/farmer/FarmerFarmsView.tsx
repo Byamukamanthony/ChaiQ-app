@@ -19,6 +19,7 @@ import {
   collection,
   addDoc,
   doc,
+  setDoc,
   updateDoc,
   deleteDoc,
   Timestamp,
@@ -302,7 +303,29 @@ export default function FarmerFarmsView({
         }
       }
 
-      await updateDoc(doc(db, 'users', profile.uid), updates);
+      const profileRef = doc(db, 'users', profile.uid);
+      try {
+        await updateDoc(profileRef, updates);
+      } catch (writeErr: any) {
+        if (writeErr?.code === 'not-found') {
+          await setDoc(profileRef, {
+            ...profile,
+            ...updates,
+            organisationId: '',
+            organisationName: '',
+            createdAt: profile.createdAt || Timestamp.now(),
+          });
+          if (safeRole === 'farmer' && targetOrgId) {
+            await updateDoc(profileRef, {
+              organisationId: targetOrgId,
+              organisationName: selectedOrg?.name || '',
+              updatedAt: Timestamp.now(),
+            });
+          }
+        } else {
+          throw writeErr;
+        }
+      }
       onProfileUpdated({ ...profile, ...updates });
       await logAuditEvent({
         action: 'UPDATE_FARMER_PROFILE',

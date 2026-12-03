@@ -7,7 +7,7 @@ import { createServer as createViteServer } from 'vite';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { z } from 'zod';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 
@@ -24,6 +24,17 @@ const adminAuth = getAuth(adminApp);
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY || '',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+// speechMetadata and speechConfig require v1beta (@google/genai >= 3.0.0 defaults to v1)
+const ttsAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY || '',
+  apiVersion: 'v1beta',
   httpOptions: {
     headers: {
       'User-Agent': 'aistudio-build',
@@ -61,9 +72,10 @@ const telemetry = {
   weatherRequestsCount: 0,
 };
 
-// Uganda tea district coordinates fallback (all 12 tea districts)
+// Uganda tea district coordinates (primary 12 + neighboring tea zones/cities)
 const UGANDA_DISTRICT_COORDS: Record<string, { lat: number; lon: number }> = {
   Kabarole: { lat: 0.6617, lon: 30.2748 },
+  'Fort Portal': { lat: 0.6617, lon: 30.2748 },
   Bushenyi: { lat: -0.5435, lon: 30.1972 },
   Buhweju: { lat: -0.3517, lon: 30.3547 },
   Mubende: { lat: 0.5585, lon: 31.3949 },
@@ -75,9 +87,33 @@ const UGANDA_DISTRICT_COORDS: Record<string, { lat: number; lon: number }> = {
   Buikwe: { lat: 0.3144, lon: 33.0056 },
   Wakiso: { lat: 0.4044, lon: 32.4594 },
   Kyenjojo: { lat: 0.6197, lon: 30.6214 },
+  Kampala: { lat: 0.3476, lon: 32.5825 },
+  Mbarara: { lat: -0.6072, lon: 30.6545 },
+  Mitooma: { lat: -0.6308, lon: 30.0469 },
+  Kasese: { lat: 0.1833, lon: 30.0833 },
+  Kiboga: { lat: 0.9167, lon: 31.7667 },
+  Mityana: { lat: 0.4175, lon: 32.0228 },
 };
 
+function findNearestUgandaDistrict(lat: number, lon: number): string | null {
+  if (lat < -1.6 || lat > 4.3 || lon < 29.5 || lon > 35.1) return null;
+  let bestName: string | null = null;
+  let bestDist = Infinity;
+  for (const [name, c] of Object.entries(UGANDA_DISTRICT_COORDS)) {
+    const d = (c.lat - lat) ** 2 + (c.lon - lon) ** 2;
+    if (d < bestDist) {
+      bestDist = d;
+      bestName = name;
+    }
+  }
+  return bestName;
+}
+
 const weatherCache = new Map<string, { data: any; expiresAt: number }>();
+const liveMarketCache = new Map<
+  string,
+  { items: any[]; sources: { title: string; uri: string }[]; fetchedAt: string; expiresAt: number }
+>();
 
 const diagnoseRequestSchema = z.object({
   imageBase64: z.string().min(100, 'Image payload is too small').max(3_500_000, 'Image exceeds 2.5MB limit'),
@@ -227,7 +263,13 @@ Return strictly JSON matching the schema:
       });
 
       const rawText = (response.text || '{}').trim();
-      const result = JSON.parse(rawText);
+      const firstBrace = rawText.indexOf('{');
+      const lastBrace = rawText.lastIndexOf('}');
+      const jsonBody =
+        firstBrace !== -1 && lastBrace > firstBrace
+          ? rawText.slice(firstBrace, lastBrace + 1)
+          : rawText;
+      const result = JSON.parse(jsonBody);
       telemetry.aiTotalLatencyMs += Date.now() - startTime;
       return res.json(result);
     } catch (error: any) {
@@ -267,7 +309,7 @@ Return strictly JSON matching the schema:
         }
       }
 
-      const ttsResponse = await ai.models.generateContent({
+      const ttsResponse = await ttsAi.models.generateContent({
         model: 'gemini-3.8-flash-lite-tts',
         contents: [
           {
@@ -310,7 +352,7 @@ Return strictly JSON matching the schema:
     }
   });
 
-  app.get('/api/weather', async (req: Request, res: Response) => {
+  app.get('/api/weather', requireAuth, async (req: AuthRequest, res: Response) => {
     telemetry.weatherRequestsCount += 1;
     const districtParam = typeof req.query.district === 'string' ? req.query.district : 'Kabarole';
     const fallbackCoords = UGANDA_DISTRICT_COORDS[districtParam] || UGANDA_DISTRICT_COORDS.Kabarole;
@@ -350,22 +392,26 @@ Return strictly JSON matching the schema:
 
       const weatherApiKey = process.env.WEATHERAPI_KEY;
       const openMeteoUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code,precipitation&hourly=soil_moisture_1_to_3cm,soil_temperature_0cm&forecast_days=1&timezone=auto`;
-      const soilUrl = `https://pixelgust.com/v1/soil?lat=${lat}&lon=${lon}&property=phh2o,nitrogen&depth=0-5cm,5-15cm`;
+      const soilUrl = `https://pixelgust.com/v1/soil?lat=${lat}&lon=${lon}`;
+      const bigDataCloudUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`;
       const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=14`;
       const photonUrl = `https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}`;
 
-      const [weatherApiRes, openMeteoRes, soilRes, geoRes, photonRes] = await Promise.all([
+      const [weatherApiRes, openMeteoRes, soilRes, bdcRes, geoRes, photonRes] = await Promise.all([
         weatherApiKey
           ? fetchJsonWithTimeout(
-              `https://api.weatherapi.com/v1/current.json?key=${encodeURIComponent(weatherApiKey)}&q=${lat},${lon}`
+              `https://api.weatherapi.com/v1/current.json?key=${encodeURIComponent(weatherApiKey)}&q=${lat},${lon}`,
+              undefined,
+              2500
             )
           : Promise.resolve(null),
-        fetchJsonWithTimeout(openMeteoUrl),
-        fetchJsonWithTimeout(soilUrl, process.env.PIXELGUST_API_KEY ? { 'X-API-Key': process.env.PIXELGUST_API_KEY } : {}),
+        fetchJsonWithTimeout(openMeteoUrl, undefined, 3200),
+        fetchJsonWithTimeout(soilUrl, undefined, 2200),
+        hasGpsCoords ? fetchJsonWithTimeout(bigDataCloudUrl, undefined, 2000) : Promise.resolve(null),
         hasGpsCoords
-          ? fetchJsonWithTimeout(nominatimUrl, { 'User-Agent': 'ChaiQ-AgriTech/1.0' })
+          ? fetchJsonWithTimeout(nominatimUrl, { 'User-Agent': 'ChaiQ-AgriTech/1.0' }, 2400)
           : Promise.resolve(null),
-        hasGpsCoords ? fetchJsonWithTimeout(photonUrl) : Promise.resolve(null),
+        hasGpsCoords ? fetchJsonWithTimeout(photonUrl, undefined, 2400) : Promise.resolve(null),
       ]);
 
       let tempC: number | undefined;
@@ -447,6 +493,20 @@ Return strictly JSON matching the schema:
         }
       }
 
+      if (hasGpsCoords && !resolvedGpsName && bdcRes && (bdcRes.locality || bdcRes.city || bdcRes.principalSubdivision)) {
+        const subPlace = bdcRes.locality;
+        const primaryPlace = bdcRes.city || bdcRes.principalSubdivision;
+        const country = bdcRes.countryName || '';
+        if (subPlace && primaryPlace && subPlace !== primaryPlace) {
+          location = `${subPlace}, ${primaryPlace}`;
+          resolvedGpsName = true;
+        } else if (primaryPlace || subPlace) {
+          const place = primaryPlace || subPlace;
+          location = country ? `${place}, ${country}` : place;
+          resolvedGpsName = true;
+        }
+      }
+
       if (hasGpsCoords && !resolvedGpsName && photonRes?.features?.[0]?.properties) {
         const props = photonRes.features[0].properties;
         const primaryPlace = props.city || props.town || props.county || props.state;
@@ -458,6 +518,14 @@ Return strictly JSON matching the schema:
         } else if (primaryPlace || subPlace) {
           const place = primaryPlace || subPlace;
           location = country ? `${place}, ${country}` : place;
+          resolvedGpsName = true;
+        }
+      }
+
+      if (hasGpsCoords && !resolvedGpsName) {
+        const nearestUg = findNearestUgandaDistrict(lat, lon);
+        if (nearestUg) {
+          location = `${nearestUg}, Uganda`;
           resolvedGpsName = true;
         }
       }
@@ -503,6 +571,233 @@ Return strictly JSON matching the schema:
     } catch (error) {
       console.error('Weather fetch failed:', error);
       return res.status(502).json({ error: 'Unable to fetch live weather right now.' });
+    }
+  });
+
+  app.get('/api/marketplace/live', requireAuth, async (req: AuthRequest, res: Response) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({
+        error: 'Live marketplace search requires GEMINI_API_KEY in Settings > Secrets.',
+      });
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const cacheKey = `uganda-tea-${today}`;
+    const cached = liveMarketCache.get(cacheKey);
+    if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+      return res.json({
+        date: today,
+        fetchedAt: cached.fetchedAt,
+        cached: true,
+        items: cached.items,
+        sources: cached.sources,
+      });
+    }
+
+    try {
+      const prompt = `Today's date is ${today}. Use Google Search to find 12 REAL, currently listed agricultural products, inputs, tools, and tea farming equipment/produce available for sale online in Uganda right now (check Ugandan agro-dealers and marketplaces such as jiji.ug, ubuy.ug, bukoolachemicals.com, baltonuganda.com, farmgainafrica.org, qualitychemicals.co.ug, jumia.ug, or Ugandan hardware/agro suppliers).
+
+Include a practical mix specifically useful for Ugandan tea farmers:
+1. NPK 25-5-5 / Tea Formula compound fertilizer (50kg bag)
+2. Urea 46% N or CAN 26% N top-dressing fertilizer (50kg bag)
+3. Portable battery or motorized handheld tea leaf plucker / harvester machine
+4. 16L manual heavy-duty knapsack sprayer
+5. Motorized backpack sprayer / mist blower
+6. Curved tea pruning knife or heavy-duty pruning shears / secateurs
+7. Copper-based fungicide (e.g. Copper Oxychloride / Ridomil) for tea Blister Blight control
+8. Foliar tea booster / liquid micronutrient fertilizer
+9. Woven tea plucking basket or waterproof harvest tarpaulin
+10. Digital hanging weighing scale for green tea leaf collection
+11. Clonal tea seedlings (e.g. TRFK 303/577 or TRFK 6/8) or shade tree seedlings
+12. Fresh green tea leaf or bulk Ugandan CTC/orthodox tea pricing
+
+Return ONLY a valid JSON array of 12 objects (at least 10 items required, no markdown outside the JSON, no commentary). Each object must have:
+- "title": concise real product title found in Uganda (max 85 chars)
+- "description": practical 1-2 sentence spec & tea farming use (max 220 chars)
+- "price": integer price in UGX (no commas, realistic current Ugandan price from search results)
+- "unit": short unit label e.g. "50 kg bag", "per unit", "16L tank", "1 kg pack", "per kg"
+- "category": strictly one of "Inputs", "Equipment", "Leaves", "Services", "Other"
+- "district": Ugandan city/district where sold e.g. "Kampala", "Kabarole", "Mukono", "Bushenyi", "Wakiso", "Mubende", "Mbarara"
+- "sellerName": real Ugandan store, dealer, or marketplace name from search (max 60 chars)
+- "sourceUrl": direct product or marketplace URL found in search (or empty string if unavailable)
+- "imageKey": strictly one of "fertilizer", "plucker", "sprayer", "pruning", "basket", "leaves"`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const rawText = (response.text || '').trim();
+      const firstBracket = rawText.indexOf('[');
+      const lastBracket = rawText.lastIndexOf(']');
+      if (firstBracket === -1 || lastBracket === -1 || lastBracket <= firstBracket) {
+        throw new Error('Live search returned an unexpected format.');
+      }
+
+      const jsonSlice = rawText
+        .slice(firstBracket, lastBracket + 1)
+        .replace(/,\s*([}\]])/g, '$1');
+      const parsedItems = JSON.parse(jsonSlice);
+      if (!Array.isArray(parsedItems) || parsedItems.length === 0) {
+        throw new Error('No Ugandan tea marketplace items were returned.');
+      }
+
+      const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      const sources: { title: string; uri: string }[] = [];
+      const seenUris = new Set<string>();
+      for (const chunk of rawChunks) {
+        const uri = chunk?.web?.uri;
+        const title = chunk?.web?.title;
+        if (typeof uri === 'string' && uri.startsWith('http') && !seenUris.has(uri)) {
+          seenUris.add(uri);
+          sources.push({
+            title: typeof title === 'string' && title.trim() ? title.trim() : 'Uganda Supplier',
+            uri,
+          });
+        }
+      }
+
+      // Extract real og:image / product images from grounding URLs or item sourceUrls (fast 1.8s timeout)
+      const resolvePageImageAndUrl = async (
+        candidateUrl: string
+      ): Promise<{ finalUrl: string; imageUrl?: string }> => {
+        if (!candidateUrl || !candidateUrl.startsWith('http')) {
+          return { finalUrl: candidateUrl };
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1800);
+        try {
+          const resp = await fetch(candidateUrl, {
+            redirect: 'follow',
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; ChaiQ-AgriTech/1.0)',
+              Accept: 'text/html,application/xhtml+xml',
+            },
+          });
+          const finalUrl = resp.url || candidateUrl;
+          if (!resp.ok) return { finalUrl };
+          const cType = resp.headers.get('content-type') || '';
+          if (!cType.includes('text/html')) return { finalUrl };
+          const html = (await resp.text()).slice(0, 45000);
+          const ogMatch =
+            html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i) ||
+            html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i);
+          const rawImg = ogMatch?.[1]?.trim();
+          if (
+            rawImg &&
+            rawImg.startsWith('https://') &&
+            !rawImg.includes('favicon') &&
+            !rawImg.endsWith('.svg')
+          ) {
+            return { finalUrl, imageUrl: rawImg };
+          }
+          return { finalUrl };
+        } catch {
+          return { finalUrl: candidateUrl };
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const resolvedSources = await Promise.all(
+        sources.slice(0, 8).map(async (s) => {
+          const resolved = await resolvePageImageAndUrl(s.uri);
+          return {
+            ...s,
+            uri: resolved.finalUrl || s.uri,
+            imageUrl: resolved.imageUrl,
+          };
+        })
+      );
+
+      const allowedCats = new Set(['Inputs', 'Equipment', 'Leaves', 'Services', 'Other']);
+      const allowedKeys = new Set(['fertilizer', 'plucker', 'sprayer', 'pruning', 'basket', 'leaves']);
+
+      const items = parsedItems.slice(0, 14).map((raw: any, index: number) => {
+        const title = String(raw?.title || 'Uganda Tea Supply').trim().slice(0, 95);
+        const description = String(
+          raw?.description || 'Verified Ugandan tea farming input or equipment listing.'
+        )
+          .trim()
+          .slice(0, 260);
+        const priceNum = Number(String(raw?.price ?? 0).replace(/[^0-9.]/g, ''));
+        const price = Number.isFinite(priceNum) && priceNum > 0 ? Math.round(priceNum) : 50000;
+        const category = allowedCats.has(raw?.category) ? raw.category : 'Inputs';
+        const imageKey = allowedKeys.has(raw?.imageKey) ? raw.imageKey : 'fertilizer';
+        const district = String(raw?.district || 'Kampala').trim().slice(0, 60);
+        const sellerName = String(raw?.sellerName || 'Uganda Agro-Dealer').trim().slice(0, 80);
+        const unit = String(raw?.unit || 'per unit').trim().slice(0, 32);
+
+        const rawUrl = typeof raw?.sourceUrl === 'string' && raw.sourceUrl.startsWith('http')
+          ? raw.sourceUrl
+          : '';
+        const matchedSource =
+          resolvedSources.find(
+            (s) =>
+              rawUrl &&
+              (s.uri === rawUrl ||
+                s.title.toLowerCase().includes(sellerName.toLowerCase().split(' ')[0] || ''))
+          ) || resolvedSources[index % Math.max(1, resolvedSources.length)];
+
+        const finalSourceUrl = rawUrl && !rawUrl.includes('vertexaisearch.cloud.google.com')
+          ? rawUrl
+          : matchedSource?.uri || '';
+
+        let sourceDomain = 'Uganda Web';
+        if (finalSourceUrl) {
+          try {
+            sourceDomain = new URL(finalSourceUrl).hostname.replace(/^www\./, '');
+          } catch {
+            // Keep default label
+          }
+        }
+
+        return {
+          id: `live_${today}_${index}`,
+          title,
+          description,
+          price,
+          currency: 'UGX',
+          unit,
+          category,
+          district,
+          sellerName,
+          sourceUrl: finalSourceUrl,
+          sourceDomain,
+          liveImageUrl: matchedSource?.imageUrl || '',
+          imageKey,
+          fetchedDate: today,
+          isLiveWeb: true,
+        };
+      });
+
+      const fetchedAt = new Date().toISOString();
+      liveMarketCache.set(cacheKey, {
+        items,
+        sources: resolvedSources.map(({ title, uri }) => ({ title, uri })),
+        fetchedAt,
+        expiresAt: Date.now() + 4 * 60 * 60 * 1000,
+      });
+
+      return res.json({
+        date: today,
+        fetchedAt,
+        cached: false,
+        items,
+        sources: resolvedSources.map(({ title, uri }) => ({ title, uri })),
+      });
+    } catch (error: any) {
+      console.error('Live Uganda marketplace fetch failed:', error);
+      return res.status(502).json({
+        error: error?.message || 'Unable to fetch live Ugandan marketplace items right now.',
+      });
     }
   });
 

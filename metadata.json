@@ -2,7 +2,8 @@
   "name": "ChaiQ...liquid glass",
   "description": "Premium AI-powered assistant for tea farmers. Diagnose diseases, get real-time weather alerts, and join the T Vibe community feed for AI insights.",
   "requestFramePermissions": [
-    "camera"
+    "camera",
+    "geolocation"
   ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

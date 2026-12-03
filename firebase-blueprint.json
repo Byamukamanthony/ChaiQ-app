@@ -203,6 +203,7 @@
         "currency": { "type": "string", "enum": ["UGX", "USD", "KSh"] },
         "category": { "type": "string", "enum": ["Leaves", "Equipment", "Services", "Inputs", "Other"] },
         "status": { "type": "string", "enum": ["Available", "Sold"] },
+        "imageUrl": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "authorName", "title", "description", "price", "category", "status", "createdAt"]

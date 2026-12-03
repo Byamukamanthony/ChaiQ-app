@@ -50,7 +50,13 @@ export async function compressImageForUpload(file: File): Promise<CompressedImag
     if (!ctx) throw new Error('Image processing unavailable.');
 
     ctx.drawImage(img, 0, 0, width, height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    if (dataUrl.length > 330000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+    }
+    if (dataUrl.length > 330000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.4);
+    }
     const base64 = dataUrl.split(',')[1] || '';
 
     return {
