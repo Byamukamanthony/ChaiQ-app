@@ -20,6 +20,7 @@ import { z } from 'zod';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowRight,
   BarChart2,
   Bell,
   Building2,
@@ -44,6 +45,7 @@ import {
   ShoppingBag,
   Sparkles,
   Sprout,
+  Star,
   Sun,
   Thermometer,
   Trash2,
@@ -88,7 +90,7 @@ import {
   UserProfile,
   WeatherData,
 } from './types/agritech';
-import { fetchLiveWeather } from './lib/weatherService';
+import { detectIpLocation, fetchLiveWeather } from './lib/weatherService';
 import { analyzeAndSaveObservation } from './lib/diagnosisEngine';
 import {
   clearQueuedObservations,
@@ -98,7 +100,7 @@ import {
 import { SUPPORTED_LANGUAGES, UGANDA_TEA_DISTRICTS } from './lib/ugandaData';
 import { logAuditEvent } from './lib/auditService';
 import { cn } from './lib/utils';
-import { getLocalFarms, localFarmEventName } from './lib/localFarmStore';
+import { getAllLocalPlots, getLocalFarms, localFarmEventName } from './lib/localFarmStore';
 
 import Button from './components/Button';
 import Card from './components/Card';
@@ -308,26 +310,70 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 
 // --- Providers ---
 
+const GUEST_PROFILE_STORAGE_KEY = 'chaiq_guest_profile_v1';
+const LOCATION_MODE_KEY = 'chaiq_location_mode';
+const MANUAL_DISTRICT_KEY = 'chaiq_manual_district';
+const ANON_BLOCKED_SESSION_KEY = 'chaiq_anon_blocked';
+
+const loadSavedGuestData = (): Partial<UserProfile> => {
+  try {
+    const raw = localStorage.getItem(GUEST_PROFILE_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Partial<UserProfile>;
+  } catch {
+    return {};
+  }
+};
+
+const saveGuestProfileData = (updates: Partial<UserProfile>) => {
+  try {
+    const current = loadSavedGuestData();
+    localStorage.setItem(GUEST_PROFILE_STORAGE_KEY, JSON.stringify({ ...current, ...updates }));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 // Used only when Firebase anonymous authentication is unavailable.
-// This keeps the app shell accessible, but cloud sync requires Firebase auth.
-const createLocalGuestProfile = (): UserProfile => ({
-  uid: 'guest-local',
-  displayName: 'Tea Farmer',
-  email: '',
-  phone: '',
-  role: 'farmer',
-  organisationId: '',
-  organisationName: '',
-  district: 'Kabarole',
-  subCounty: '',
-  location: 'Kabarole, Uganda',
-  preferredLanguage: 'English',
-  subscription: 'Free',
-  farmHealth: 90,
-  credits: 10,
-  status: 'active',
-  createdAt: Timestamp.now(),
-});
+// Keeps the app shell accessible and persists farmer preferences locally.
+const createLocalGuestProfile = (): UserProfile => {
+  const saved = loadSavedGuestData();
+  const manualDistrict = (() => {
+    try {
+      return localStorage.getItem(MANUAL_DISTRICT_KEY) || '';
+    } catch {
+      return '';
+    }
+  })();
+  const district =
+    (typeof saved.district === 'string' && saved.district.trim()) ||
+    manualDistrict ||
+    'Kampala';
+  return {
+    uid: 'guest-local',
+    displayName: (typeof saved.displayName === 'string' && saved.displayName.trim()) || 'Tea Farmer',
+    email: '',
+    phone: typeof saved.phone === 'string' ? saved.phone : '',
+    role: 'farmer',
+    organisationId: typeof saved.organisationId === 'string' ? saved.organisationId : '',
+    organisationName: typeof saved.organisationName === 'string' ? saved.organisationName : '',
+    district,
+    subCounty: typeof saved.subCounty === 'string' ? saved.subCounty : '',
+    location:
+      (typeof saved.location === 'string' && saved.location.trim()) || `${district}, Uganda`,
+    preferredLanguage:
+      saved.preferredLanguage === 'Luganda' ||
+      saved.preferredLanguage === 'Runyankore' ||
+      saved.preferredLanguage === 'Swahili'
+        ? saved.preferredLanguage
+        : 'English',
+    subscription: 'Free',
+    farmHealth: 90,
+    credits: 10,
+    status: 'active',
+    createdAt: Timestamp.now(),
+  };
+};
 
 function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -389,17 +435,32 @@ function AuthProvider({ children }: { children: ReactNode }) {
       if (!currentUser) {
         setProfile(null);
         setProfileLoading(false);
+        let anonBlocked = false;
         try {
-          // Create a persistent, private anonymous session so farmers enter directly
-          // without a sign-in screen. Firestore still receives an authenticated UID.
-          await signInAnonymously(auth);
-        } catch (err: any) {
-          console.error('Unable to start anonymous ChaiQ session:', err);
-          // Do not send users to a sign-in screen. Provide a local guest profile
-          // so the app shell and non-cloud features remain accessible.
+          anonBlocked = sessionStorage.getItem(ANON_BLOCKED_SESSION_KEY) === '1';
+        } catch {
+          anonBlocked = false;
+        }
+        if (anonBlocked) {
           setProfile(createLocalGuestProfile());
           setProfileLoading(false);
-          setError('Guest mode: connect Firebase Anonymous Authentication to enable cloud sync.');
+          setError(null);
+          setLoading(false);
+          return;
+        }
+        try {
+          // Create a persistent, private anonymous session if enabled in Firebase Auth.
+          await signInAnonymously(auth);
+        } catch {
+          try {
+            sessionStorage.setItem(ANON_BLOCKED_SESSION_KEY, '1');
+          } catch {
+            // Ignore storage errors
+          }
+          // Fall back cleanly to a persistent local guest profile without blocking the UI.
+          setProfile(createLocalGuestProfile());
+          setProfileLoading(false);
+          setError(null);
           setLoading(false);
         }
         return;
@@ -497,65 +558,131 @@ function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const applyResolvedLocationToProfile = useCallback(
+    (data: WeatherData | null) => {
+      if (!data) return;
+      let mode = 'gps';
+      try {
+        mode = localStorage.getItem(LOCATION_MODE_KEY) || 'gps';
+      } catch {
+        mode = 'gps';
+      }
+      if (mode === 'manual') return;
+      const detectedDistrict = data.resolvedDistrict;
+      if (!detectedDistrict) return;
+      setProfile((prev) => {
+        if (!prev) return prev;
+        if (prev.district === detectedDistrict && prev.location === data.location) return prev;
+        const next = { ...prev, district: detectedDistrict, location: data.location };
+        if (prev.uid === 'guest-local') {
+          saveGuestProfileData({ district: detectedDistrict, location: data.location });
+        }
+        return next;
+      });
+    },
+    []
+  );
+
   const refreshWeather = useCallback(async () => {
     if (!profile) return;
     setWeatherLoading(true);
     try {
-      let activeCoords = coords;
-      if (!activeCoords && typeof navigator !== 'undefined' && navigator.geolocation) {
+      let mode = 'gps';
+      try {
+        mode = localStorage.getItem(LOCATION_MODE_KEY) || 'gps';
+      } catch {
+        mode = 'gps';
+      }
+      let activeCoords = mode === 'manual' ? null : coords;
+      let activeDistrict = profile.district || 'Kampala';
+
+      if (mode !== 'manual' && !activeCoords && typeof navigator !== 'undefined' && navigator.geolocation) {
         activeCoords = await new Promise<{ lat: number; lon: number } | null>((resolve) => {
           navigator.geolocation.getCurrentPosition(
             (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
             () => resolve(null),
-            { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+            { enableHighAccuracy: true, timeout: 5000, maximumAge: 60000 }
           );
         });
         if (activeCoords) setCoords(activeCoords);
       }
-      const data = await fetchLiveWeather(profile.district || 'Kabarole', activeCoords);
-      if (data) setWeather(data);
+
+      if (mode !== 'manual' && !activeCoords) {
+        const ipLoc = await detectIpLocation();
+        if (ipLoc) {
+          activeCoords = { lat: ipLoc.lat, lon: ipLoc.lon };
+          if (ipLoc.city) activeDistrict = ipLoc.city;
+          setCoords(activeCoords);
+        }
+      }
+
+      const data = await fetchLiveWeather(activeDistrict, activeCoords);
+      if (data) {
+        setWeather(data);
+        applyResolvedLocationToProfile(data);
+      }
     } finally {
       setWeatherLoading(false);
     }
-  }, [profile?.district, coords]);
+  }, [profile?.district, coords, applyResolvedLocationToProfile]);
 
   const useGpsLocation = useCallback(async () => {
     if (!profile) return;
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      addToast(
-        'GPS Unavailable',
-        'Location services are unavailable in this browser. Pick your district instead.',
-        'warning'
-      );
-      return;
+    try {
+      localStorage.setItem(LOCATION_MODE_KEY, 'gps');
+      localStorage.removeItem(MANUAL_DISTRICT_KEY);
+    } catch {
+      // Ignore storage errors
     }
     setWeatherLoading(true);
     try {
-      const nextCoords = await new Promise<{ lat: number; lon: number } | null>((resolve) => {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
-          () => resolve(null),
-          { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
-        );
-      });
+      let nextCoords: { lat: number; lon: number } | null = null;
+      let fromIp = false;
+      let fallbackCity = profile.district || 'Kampala';
+
+      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+        nextCoords = await new Promise<{ lat: number; lon: number } | null>((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
+          );
+        });
+      }
+
+      if (!nextCoords) {
+        const ipLoc = await detectIpLocation();
+        if (ipLoc) {
+          nextCoords = { lat: ipLoc.lat, lon: ipLoc.lon };
+          if (ipLoc.city) fallbackCity = ipLoc.city;
+          fromIp = true;
+        }
+      }
+
       if (!nextCoords) {
         addToast(
-          'GPS Blocked',
-          'Browser location permission is blocked. Select your Uganda tea district below.',
+          'Location Unavailable',
+          'GPS permission is blocked. Pick your district from the list instead.',
           'warning'
         );
         return;
       }
+
       setCoords(nextCoords);
-      const data = await fetchLiveWeather(profile.district || 'Kabarole', nextCoords);
+      const data = await fetchLiveWeather(fallbackCity, nextCoords);
       if (data) {
         setWeather(data);
-        addToast('GPS Location Updated', `Showing live conditions for ${data.location}.`, 'success');
+        applyResolvedLocationToProfile(data);
+        addToast(
+          fromIp ? 'Location Detected' : 'GPS Location Updated',
+          `Showing live conditions for ${data.location}.`,
+          'success'
+        );
       }
     } finally {
       setWeatherLoading(false);
     }
-  }, [profile, addToast]);
+  }, [profile, addToast, applyResolvedLocationToProfile]);
 
   const selectDistrictLocation = useCallback(
     async (district: string) => {
@@ -563,12 +690,22 @@ function AuthProvider({ children }: { children: ReactNode }) {
       setCoords(null);
       setWeatherLoading(true);
       try {
+        try {
+          localStorage.setItem(LOCATION_MODE_KEY, 'manual');
+          localStorage.setItem(MANUAL_DISTRICT_KEY, district);
+        } catch {
+          // Ignore storage errors
+        }
         const nextLocation = `${district}, Uganda`;
-        await updateDoc(doc(db, 'users', profile.uid), {
-          district,
-          location: nextLocation,
-          updatedAt: Timestamp.now(),
-        });
+        if (auth.currentUser && profile.uid !== 'guest-local') {
+          await updateDoc(doc(db, 'users', profile.uid), {
+            district,
+            location: nextLocation,
+            updatedAt: Timestamp.now(),
+          });
+        } else {
+          saveGuestProfileData({ district, location: nextLocation });
+        }
         setProfile((prev) =>
           prev ? { ...prev, district, location: nextLocation } : prev
         );
@@ -584,42 +721,94 @@ function AuthProvider({ children }: { children: ReactNode }) {
     [profile, addToast]
   );
 
-  // Optional device geolocation (only when granted) + Weather refresh
+  // Automatic device GPS + IP location fallback + Weather refresh
   useEffect(() => {
     if (!profile) return;
     let active = true;
 
-    const loadWeather = async (c?: { lat: number; lon: number } | null) => {
+    let locationMode = 'gps';
+    let savedManualDistrict = '';
+    try {
+      locationMode = localStorage.getItem(LOCATION_MODE_KEY) || 'gps';
+      savedManualDistrict = localStorage.getItem(MANUAL_DISTRICT_KEY) || '';
+    } catch {
+      locationMode = 'gps';
+    }
+
+    const loadWeather = async (
+      c?: { lat: number; lon: number } | null,
+      fallbackDistrict?: string
+    ) => {
       setWeatherLoading(true);
       try {
-        const data = await fetchLiveWeather(profile.district || 'Kabarole', c);
-        if (active && data) setWeather(data);
+        const data = await fetchLiveWeather(
+          fallbackDistrict || profile.district || 'Kampala',
+          c
+        );
+        if (active && data) {
+          setWeather(data);
+          applyResolvedLocationToProfile(data);
+        }
       } finally {
         if (active) setWeatherLoading(false);
       }
     };
 
-    loadWeather(coords);
+    if (locationMode === 'manual') {
+      loadWeather(null, savedManualDistrict || profile.district || 'Kampala');
+      return () => {
+        active = false;
+      };
+    }
 
-    if (navigator.geolocation) {
+    if (coords) {
+      loadWeather(coords);
+    }
+
+    let resolvedFromGps = false;
+    let ipStarted = false;
+
+    const fallbackToIp = async () => {
+      if (!active || resolvedFromGps || ipStarted) return;
+      ipStarted = true;
+      const ipLoc = await detectIpLocation();
+      if (!active || resolvedFromGps) return;
+      if (ipLoc) {
+        const ipCoords = { lat: ipLoc.lat, lon: ipLoc.lon };
+        setCoords(ipCoords);
+        await loadWeather(ipCoords, ipLoc.city || profile.district || 'Kampala');
+      } else {
+        await loadWeather(null, profile.district || 'Kampala');
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      // Kick off fast IP check immediately if we don't have coords yet so UI doesn't stall
+      if (!coords) {
+        fallbackToIp();
+      }
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           if (!active) return;
+          resolvedFromGps = true;
           const nextCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
           setCoords(nextCoords);
           loadWeather(nextCoords);
         },
         () => {
-          // Fallback to selected district coordinates on backend
+          if (!active) return;
+          if (!coords) fallbackToIp();
         },
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
       );
+    } else {
+      fallbackToIp();
     }
 
     return () => {
       active = false;
     };
-  }, [profile?.uid, profile?.district]);
+  }, [profile?.uid]);
 
   const refreshQueueCount = useCallback(async () => {
     if (!profile?.uid) {
@@ -817,7 +1006,7 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
     if (profile?.uid === 'guest-local') {
       const refreshLocalFarms = () => {
         setFarms(getLocalFarms());
-        setPlotsByFarm({});
+        setPlotsByFarm(getAllLocalPlots());
         setDataLoading(false);
       };
       refreshLocalFarms();
@@ -906,6 +1095,7 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
 
   // Subscribe to plots subcollection for each registered farm
   useEffect(() => {
+    if (profile?.uid === 'guest-local') return;
     if (farms.length === 0) {
       setPlotsByFarm({});
       return;
@@ -923,7 +1113,7 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
     );
 
     return () => unsubs.forEach((u) => u());
-  }, [farms]);
+  }, [farms, profile?.uid]);
 
   return (
     <FarmDataContext.Provider
@@ -950,7 +1140,7 @@ function HealthRing({ percent }: { percent: number }) {
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (clamped / 100) * circumference;
   const strokeClass =
-    clamped >= 75 ? 'stroke-primary' : clamped >= 50 ? 'stroke-warning' : 'stroke-danger';
+    clamped >= 75 ? 'stroke-secondary' : clamped >= 50 ? 'stroke-warning' : 'stroke-danger';
 
   return (
     <div className="relative w-12 h-12 flex items-center justify-center shrink-0">
@@ -1160,347 +1350,407 @@ function HomePage({
     }
   };
 
+  const greetingLower =
+    hour < 12 ? 'morning,' : hour < 17 ? 'afternoon,' : 'evening,';
+  const greetingName =
+    firstName.toLowerCase() === 'tea' && safeDisplayName.toLowerCase().startsWith('tea farmer')
+      ? 'Farmer'
+      : firstName;
+
+  const avgHealth = useMemo(() => {
+    const valid = cropHealthRows.map((r) => r.health).filter((v): v is number => v !== null);
+    if (valid.length === 0) return observations.length > 0 ? 84 : 92;
+    return Math.round(valid.reduce((a, b) => a + b, 0) / valid.length);
+  }, [cropHealthRows, observations.length]);
+
+  const displayDistrict =
+    weather?.resolvedDistrict ||
+    (weather?.location ? weather.location.split(',')[0].trim() : '') ||
+    profile.district ||
+    'Kampala';
+
   return (
-    <div className="space-y-5 pb-28 md:pb-10 font-sans">
-      {/* Seamless Greeting Header (Removed date label, elevated height) */}
-      <div className="min-h-[64px] py-1.5 flex items-center justify-between gap-3">
-        <h1 className="text-[28px] sm:text-3xl font-extrabold text-text-primary tracking-tight leading-tight">
-          {greeting}, Tea Farmer
-        </h1>
-        <button
-          type="button"
-          onClick={() => navigate('/settings')}
-          aria-label="Profile and settings"
-          className="w-12 h-12 rounded-full bg-surface text-primary font-bold text-sm flex items-center justify-center shrink-0 hover:bg-surface-muted active:scale-95 transition-all cursor-pointer"
-        >
-          {initials || <UserIcon size={19} />}
-        </button>
-      </div>
-
-      {/* Offline / Pending Sync Notice */}
-      {(!isOnline || pendingOfflineCount > 0) && (
-        <div className="rounded-[22px] bg-amber-500/10 dark:bg-amber-950/40 p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-100 font-medium">
-            <WifiOff size={16} className="shrink-0 text-amber-700 dark:text-amber-300" />
-            <span>
-              {!isOnline
-                ? `Offline mode active. ${pendingOfflineCount} observation(s) saved locally.`
-                : `${pendingOfflineCount} offline scan(s) ready to sync.`}
-            </span>
-          </div>
-          {isOnline && pendingOfflineCount > 0 && (
-            <Button size="sm" onClick={syncOfflineQueue} disabled={syncingOffline}>
-              <RefreshCw size={14} className={syncingOffline ? 'animate-spin' : ''} />
-              <span>{syncingOffline ? 'Syncing...' : 'Sync Now'}</span>
-            </Button>
-          )}
-        </div>
-      )}
-
-      {/* Live Surroundings Weather & Soil Banner */}
-      <div className="rounded-[24px] bg-gradient-to-br from-[#5DA839] via-[#418A38] to-[#1E5C31] text-white p-5 space-y-3">
-        <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
+    <div className="space-y-4 pb-28 md:pb-12 font-sans">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-start">
+        {/* Left Primary Column: Stacked Display Greeting + Dark Field Map Card + Electric Lime CTA */}
+        <div className="lg:col-span-7 space-y-4">
+          {/* Oversize Stacked Greeting + Lime-Ringed Avatar */}
+          <div className="pt-1 flex items-start justify-between gap-4">
+            <h1 className="text-[36px] sm:text-[44px] font-semibold text-text-primary display-hero">
+              Good
+              <br />
+              {greetingLower}
+              <br />
+              {greetingName}
+            </h1>
             <button
               type="button"
-              onClick={() => setShowLocationPicker((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-white/95 hover:text-white underline-offset-2 hover:underline cursor-pointer"
+              onClick={() => navigate('/settings')}
+              aria-label="Profile and settings"
+              className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-lime p-[3px] shrink-0 hover:scale-105 active:scale-95 transition-transform cursor-pointer mt-1"
             >
-              <MapPin size={13} />
-              <span>{weather?.location || `${profile.district || 'Kabarole'}, Uganda`}</span>
+              <span className="w-full h-full rounded-full bg-[#111312] text-white font-bold text-sm flex items-center justify-center overflow-hidden">
+                {auth.currentUser?.photoURL ? (
+                  <img
+                    src={auth.currentUser.photoURL}
+                    alt={safeDisplayName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  initials || <UserIcon size={18} />
+                )}
+              </span>
             </button>
-            <p className="text-4xl font-bold tracking-tight tabular-nums">
-              {weather ? `${weather.tempC}°C` : '--°C'}
-            </p>
-            <p className="text-xs font-medium text-white/90">
-              {weather
-                ? weather.condition
-                : weatherLoading
-                ? 'Loading live weather...'
-                : 'Weather unavailable offline'}
-            </p>
           </div>
 
-          <div className="space-y-1.5 text-right text-xs font-semibold text-white/95 pt-1">
-            <div className="inline-flex items-center justify-end gap-1.5 w-full tabular-nums">
-              <Droplets size={14} />
-              <span>{weather ? `${weather.humidity}%` : '--%'}</span>
+          {/* Offline / Pending Sync Notice */}
+          {(!isOnline || pendingOfflineCount > 0) && (
+            <div className="rounded-[24px] bg-amber-500/12 dark:bg-amber-950/40 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-100 font-medium">
+                <WifiOff size={15} className="shrink-0 text-amber-700 dark:text-amber-300" />
+                <span>
+                  {!isOnline
+                    ? `Offline mode · ${pendingOfflineCount} scan(s) queued`
+                    : `${pendingOfflineCount} offline scan(s) ready to sync`}
+                </span>
+              </div>
+              {isOnline && pendingOfflineCount > 0 && (
+                <Button size="sm" variant="lime" onClick={syncOfflineQueue} disabled={syncingOffline}>
+                  <RefreshCw size={13} className={syncingOffline ? 'animate-spin' : ''} />
+                  <span>{syncingOffline ? 'Syncing...' : 'Sync Now'}</span>
+                </Button>
+              )}
             </div>
-            <div className="inline-flex items-center justify-end gap-1.5 w-full tabular-nums">
-              <Wind size={14} />
-              <span>{weather ? `${weather.windKph} km/h` : '-- km/h'}</span>
+          )}
+
+          {/* Subtle Section Kicker */}
+          <p className="text-sm font-medium text-text-secondary pt-0.5">
+            Today&apos;s field suggestion
+          </p>
+
+          {/* Dark Obsidian Field Map & Surroundings Hero Card */}
+          <div className="relative rounded-[30px] bg-[#111312] text-white p-5 sm:p-6 overflow-hidden min-h-[224px] flex flex-col justify-between gap-4">
+            {/* Subtle Dark Topographic Grid + Lime Route Vector SVG */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 400 220"
+              className="absolute inset-0 w-full h-full pointer-events-none opacity-45"
+              preserveAspectRatio="none"
+            >
+              <g stroke="rgba(255,255,255,0.06)" strokeWidth="1" fill="none">
+                <path d="M 0 40 Q 110 25 220 55 T 400 45" />
+                <path d="M 0 85 Q 95 110 205 80 T 400 105" />
+                <path d="M 0 135 Q 130 115 245 145 T 400 130" />
+                <path d="M 0 180 Q 120 195 250 170 T 400 185" />
+                <path d="M 75 0 L 55 220" />
+                <path d="M 165 0 L 185 220" />
+                <path d="M 275 0 L 255 220" />
+                <path d="M 350 0 L 365 220" />
+              </g>
+              <path
+                d="M 145 148 L 285 148 Q 305 148 305 128 L 305 74"
+                stroke="#BAEC34"
+                strokeWidth="2"
+                strokeDasharray="4 4"
+                fill="none"
+                opacity="0.7"
+              />
+              <circle cx="145" cy="148" r="4" fill="#FFFFFF" opacity="0.85" />
+              <circle cx="305" cy="72" r="14" fill="rgba(186,236,52,0.16)" />
+              <circle cx="305" cy="72" r="5" fill="#BAEC34" />
+            </svg>
+
+            {/* Top Weather & Location Row */}
+            <div className="relative z-10 flex items-start justify-between gap-4">
+              <div className="space-y-1.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setShowLocationPicker((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-white/85 hover:text-lime transition-colors cursor-pointer max-w-full"
+                >
+                  <MapPin size={13} className="text-lime shrink-0" />
+                  <span className="truncate">
+                    {weather?.location ||
+                      (weatherLoading
+                        ? 'Detecting location...'
+                        : profile.location || `${profile.district || 'Kampala'}, Uganda`)}
+                  </span>
+                </button>
+                <div className="flex items-baseline gap-2.5">
+                  <p className="text-4xl font-bold tracking-tight tabular-nums text-white leading-none">
+                    {weather ? `${weather.tempC}°C` : '--°C'}
+                  </p>
+                  <span className="text-xs font-medium text-white/75">
+                    {weather
+                      ? weather.condition
+                      : weatherLoading
+                      ? 'Syncing...'
+                      : 'Offline'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="text-right shrink-0 space-y-1">
+                <span className="inline-block text-[11px] font-semibold text-lime">
+                  {displayDistrict}
+                </span>
+                <p className="text-xs font-medium text-white/80 tabular-nums">
+                  {weather ? `${weather.humidity}% RH` : '--%'} · {weather ? `${weather.windKph} km/h` : '--'}
+                </p>
+                {weather?.elevationM !== undefined && (
+                  <p className="text-[11px] text-white/60 tabular-nums">
+                    Elev {weather.elevationM}m
+                  </p>
+                )}
+              </div>
             </div>
-            {weather?.elevationM !== undefined && (
-              <p className="text-[11px] font-medium text-white/80 tabular-nums">
-                Elev {weather.elevationM}m
-              </p>
+
+            {/* Expandable District / GPS Picker */}
+            {showLocationPicker && (
+              <div className="relative z-10 flex flex-wrap items-center gap-2 bg-white/10 backdrop-blur-sm rounded-2xl p-2.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await useGpsLocation();
+                    setShowLocationPicker(false);
+                  }}
+                  className="px-3.5 py-1.5 rounded-full bg-lime text-[#111312] text-xs font-bold cursor-pointer hover:bg-lime-hover"
+                >
+                  Use Live GPS
+                </button>
+                <select
+                  aria-label="Select Uganda tea district"
+                  value={profile.district || 'Kampala'}
+                  onChange={async (e) => {
+                    await selectDistrictLocation(e.target.value);
+                    setShowLocationPicker(false);
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-[#1E211F] text-white text-xs font-semibold cursor-pointer focus:outline-none"
+                >
+                  {UGANDA_TEA_DISTRICTS.map((d) => (
+                    <option key={d} value={d} className="text-text-primary bg-surface">
+                      {d}, Uganda
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
-          </div>
-        </div>
 
-        {showLocationPicker && (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={async () => {
-                await useGpsLocation();
-                setShowLocationPicker(false);
-              }}
-              className="px-3 py-1.5 rounded-full bg-white text-[#1E5C31] text-xs font-bold cursor-pointer hover:bg-white/90"
-            >
-              Use Live GPS
-            </button>
-            <select
-              aria-label="Select Uganda tea district"
-              value={profile.district || 'Kabarole'}
-              onChange={async (e) => {
-                await selectDistrictLocation(e.target.value);
-                setShowLocationPicker(false);
-              }}
-              className="px-3 py-1.5 rounded-full bg-white/20 text-white text-xs font-semibold cursor-pointer focus:outline-none"
-            >
-              {UGANDA_TEA_DISTRICTS.map((d) => (
-                <option key={d} value={d} className="text-text-primary bg-surface">
-                  {d}, Uganda
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {weather &&
-          (weather.soilTempC !== undefined ||
-            weather.precipitationMm !== undefined ||
-            weather.locationSource) && (
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-white/90">
-              {weather.soilTempC !== undefined && (
-                <span className="px-2.5 py-0.5 rounded-full bg-white/15 tabular-nums">
-                  Soil {weather.soilTempC}°C
-                </span>
-              )}
-              {weather.precipitationMm !== undefined && (
-                <span className="px-2.5 py-0.5 rounded-full bg-white/15 tabular-nums">
-                  Rain {weather.precipitationMm} mm
-                </span>
-              )}
-              {weather.locationSource && (
-                <span className="px-2.5 py-0.5 rounded-full bg-white/15">
-                  {weather.locationSource === 'gps' ? 'Live GPS' : 'District Station'}
-                </span>
-              )}
+            {/* Bottom Surroundings Strip + Crisp White Pill CTA */}
+            <div className="relative z-10 flex items-end justify-between gap-3 pt-2">
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-[11px] font-medium text-white/75 tabular-nums truncate">
+                  {weather
+                    ? [
+                        weather.soilTempC !== undefined ? `Soil ${weather.soilTempC}°C` : null,
+                        weather.precipitationMm !== undefined ? `Rain ${weather.precipitationMm} mm` : null,
+                        weather.locationSource === 'gps' ? 'Live GPS' : 'District station',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : 'Tap Location to set GPS or district'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLocationPicker((v) => !v)}
+                className="px-5 py-2.5 rounded-full bg-white text-[#111312] text-xs font-bold hover:bg-white/90 active:scale-95 transition-all shrink-0 cursor-pointer shadow-sm"
+              >
+                {showLocationPicker ? 'Confirm' : 'Location'}
+              </button>
             </div>
-          )}
+          </div>
 
-        <p className="text-xs text-white/90 pt-2.5 border-t border-white/15 leading-relaxed">
-          {weather?.advice ||
-            (weatherLoading
-              ? 'Fetching live weather and soil telemetry for your location...'
-              : 'Tap Temp below to refresh live local weather and soil telemetry.')}
-        </p>
-      </div>
-
-      {/* Seamless 2x2 Field Status Grid */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-text-primary">Field Status</h2>
+          {/* Signature Full-Width Electric Lime Action Strip */}
           <button
             type="button"
-            onClick={onOpenSoilReadings}
-            className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+            onClick={onOpenScan}
+            className="w-full rounded-[28px] bg-lime hover:bg-lime-hover text-[#111312] px-5 py-4 flex items-center justify-between gap-4 text-left transition-all active:scale-[0.99] cursor-pointer"
           >
-            {primaryFarm ? 'Update Soil' : 'Add Farm'}
+            <div className="min-w-0">
+              <p className="text-lg font-bold tracking-tight text-[#111312]">
+                Scan tea leaf
+              </p>
+              <p className="text-xs font-medium text-[#111312]/75 truncate">
+                AI health diagnosis &amp; treatment steps · {displayDistrict}
+              </p>
+            </div>
+            <span className="w-11 h-11 rounded-full bg-[#111312] text-white flex items-center justify-center shrink-0">
+              <ArrowRight size={19} />
+            </span>
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <Card onClick={onOpenSoilReadings} className="p-4 space-y-2 rounded-[22px]">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
-              <Droplets size={13} className="text-primary" />
-              <span>Moisture</span>
-            </div>
-            <p className="text-xl font-bold text-text-primary tabular-nums">
-              {soilMoisture !== undefined ? `${soilMoisture}%` : '--'}
-            </p>
-            <Badge
-              variant={
-                soilMoisture === undefined ? 'neutral' : soilMoisture < 35 ? 'warning' : 'success'
-              }
-            >
-              {soilMoisture === undefined
-                ? weatherLoading
-                  ? 'Syncing'
-                  : 'Not logged'
-                : `${soilMoisture < 35 ? 'Low Level' : 'Optimal'}${!hasFarmMoisture ? ' · Area' : ''}`}
-            </Badge>
-          </Card>
+        {/* Right Secondary Column: High-Contrast Light & Obsidian Bento Grid + Crop Health */}
+        <div className="lg:col-span-5 space-y-4">
+          {/* Row 1: Light Bento Card + Obsidian Lime Star Card */}
+          <div className="grid grid-cols-2 gap-3">
+            <Card onClick={onOpenSoilReadings} className="p-5 space-y-2 rounded-[28px]">
+              <p className="text-[11px] font-semibold text-muted uppercase tracking-wide">
+                Moisture
+              </p>
+              <p className="text-3xl font-bold tracking-tight text-text-primary tabular-nums">
+                {soilMoisture !== undefined ? `${soilMoisture}%` : '--'}
+              </p>
+              <p className="text-xs font-medium text-text-secondary">
+                {soilMoisture === undefined
+                  ? weatherLoading
+                    ? 'Syncing'
+                    : 'Not logged'
+                  : `${soilMoisture < 35 ? 'Low level' : 'Optimal'}${!hasFarmMoisture ? ' · Area' : ''}`}
+              </p>
+            </Card>
 
-          <Card onClick={onOpenSoilReadings} className="p-4 space-y-2 rounded-[22px]">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
-              <FlaskConical size={13} className="text-primary" />
-              <span>pH Level</span>
-            </div>
-            <p className="text-xl font-bold text-text-primary tabular-nums">
-              {soilPh !== undefined ? soilPh : '--'}
-            </p>
-            <Badge
-              variant={
-                soilPh === undefined
-                  ? 'neutral'
-                  : soilPh >= 4.5 && soilPh <= 5.8
-                  ? 'success'
-                  : 'warning'
-              }
+            <button
+              type="button"
+              onClick={onOpenSoilReadings}
+              className="rounded-[28px] bg-[#111312] text-white p-5 space-y-2 text-left hover:bg-[#1B1E1C] active:scale-[0.99] transition-all cursor-pointer"
             >
-              {soilPh === undefined
-                ? weatherLoading
-                  ? 'Syncing'
-                  : 'Not logged'
-                : `${soilPh >= 4.5 && soilPh <= 5.8 ? 'Optimal' : 'Check Lime'}${!hasFarmPh ? ' · Area' : ''}`}
-            </Badge>
-          </Card>
-
-          <Card onClick={onOpenSoilReadings} className="p-4 space-y-2 rounded-[22px]">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
-              <Sprout size={13} className="text-primary" />
-              <span>Nitrogen</span>
-            </div>
-            <p className="text-xl font-bold text-text-primary">
-              {nitrogenLevel || '--'}
-              {!hasFarmNitrogen && weather?.soilNitrogenGkg !== undefined && (
-                <span className="ml-1.5 text-xs font-medium text-muted tabular-nums">
-                  ({weather.soilNitrogenGkg} g/kg)
+              <div className="flex items-center gap-1.5">
+                <Star size={14} className="text-lime fill-lime shrink-0" />
+                <span className="text-[11px] font-semibold text-white/70 uppercase tracking-wide">
+                  Soil pH &amp; N
                 </span>
-              )}
-            </p>
-            <Badge
-              variant={
-                !nitrogenLevel ? 'neutral' : nitrogenLevel === 'Low' ? 'warning' : 'success'
-              }
-            >
-              {!nitrogenLevel
-                ? weatherLoading
-                  ? 'Syncing'
-                  : 'Not logged'
-                : `${nitrogenLevel === 'Low' ? 'Top-dress' : nitrogenLevel === 'Optimal' ? 'Optimal' : 'Good'}${!hasFarmNitrogen ? ' · Area' : ''}`}
-            </Badge>
-          </Card>
+              </div>
+              <p className="text-2xl font-bold tracking-tight text-lime tabular-nums">
+                {soilPh !== undefined ? `pH ${soilPh}` : '--'}
+              </p>
+              <p className="text-xs font-medium text-white/75 truncate tabular-nums">
+                {nitrogenLevel
+                  ? `${nitrogenLevel} N${!hasFarmNitrogen && weather?.soilNitrogenGkg !== undefined ? ` · ${weather.soilNitrogenGkg} g/kg` : ''}`
+                  : weatherLoading
+                  ? 'Syncing...'
+                  : 'Tap to log soil'}
+              </p>
+            </button>
+          </div>
 
-          <Card onClick={handleRefreshTemp} className="p-4 space-y-2 rounded-[22px]">
-            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
-              <span className="inline-flex items-center gap-1.5">
-                <Thermometer size={13} className="text-primary" />
-                <span>Temp</span>
-              </span>
-              <RefreshCw
-                size={11}
-                className={refreshingWeather || weatherLoading ? 'animate-spin text-primary' : 'text-muted'}
-              />
-            </div>
-            <p className="text-xl font-bold text-text-primary tabular-nums">
-              {weather ? `${weather.tempC}°C` : '--°C'}
-            </p>
-            <Badge variant={weather ? 'info' : 'neutral'}>
-              {weather ? weather.condition : weatherLoading ? 'Syncing' : 'Offline'}
-            </Badge>
-          </Card>
-        </div>
-      </div>
-
-      {/* Tea Botanical Insight Card (Lightbulb Logo + Emerald/Lime Surface) */}
-      <div className="rounded-[24px] bg-[#133A22] dark:bg-[#142D1E] text-white p-5 flex items-start gap-3.5">
-        <div className="w-10 h-10 rounded-full bg-[#BCE836] text-[#133A22] flex items-center justify-center shrink-0">
-          <Lightbulb size={19} strokeWidth={2.2} />
-        </div>
-        <div className="space-y-1 min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#BCE836]">Insight</span>
+          {/* Row 2: Obsidian Advisory Progress Card + Light Temp Card */}
+          <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
               onClick={() => navigate('/analytics')}
-              className="text-[11px] font-semibold text-[#BCE836] hover:underline cursor-pointer"
+              className="rounded-[28px] bg-[#111312] text-white p-5 space-y-2.5 text-left hover:bg-[#1B1E1C] active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
             >
-              Details →
+              <div className="flex items-center justify-between gap-2 w-full">
+                <span className="text-[11px] font-semibold text-white/65">Canopy Score</span>
+                <span className="text-[11px] font-semibold text-lime">
+                  {pendingFollowUps > 0 ? `${pendingFollowUps} due` : 'Active'}
+                </span>
+              </div>
+              <p className="text-2xl font-bold tracking-tight text-white tabular-nums">
+                {avgHealth}%
+              </p>
+              <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-lime transition-all"
+                  style={{ width: `${Math.max(12, Math.min(100, avgHealth))}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-white/70 line-clamp-1">
+                {farms.length} farm{farms.length === 1 ? '' : 's'} · {observations.length} scan{observations.length === 1 ? '' : 's'}
+              </p>
             </button>
+
+            <Card onClick={handleRefreshTemp} className="p-5 space-y-2 rounded-[28px] flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-muted uppercase tracking-wide">
+                <span>Temp</span>
+                <RefreshCw
+                  size={12}
+                  className={refreshingWeather || weatherLoading ? 'animate-spin text-text-primary' : 'text-muted'}
+                />
+              </div>
+              <p className="text-3xl font-bold tracking-tight text-text-primary tabular-nums">
+                {weather ? `${weather.tempC}°C` : '--°C'}
+              </p>
+              <p className="text-xs font-medium text-text-secondary truncate">
+                {weather ? weather.condition : weatherLoading ? 'Syncing' : 'Offline'}
+              </p>
+            </Card>
           </div>
-          <p className="text-xs text-white/85 leading-relaxed">{insightText}</p>
-        </div>
-      </div>
 
-      {/* Unified Seamless Crop Health List (Less Boxes) */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-text-primary">Crop Health</h2>
-          <button
-            type="button"
-            onClick={() => navigate('/farms')}
-            className="text-xs font-semibold text-primary hover:underline cursor-pointer"
-          >
-            View All
-          </button>
-        </div>
-
-        {dataLoading ? (
-          <Skeleton className="h-36 rounded-[24px]" />
-        ) : cropHealthRows.length === 0 ? (
-          <Card className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              <div className="w-11 h-11 rounded-full bg-accent text-primary flex items-center justify-center shrink-0">
-                <Leaf size={20} />
-              </div>
-              <div>
-                <p className="text-sm font-bold text-text-primary">Register your first tea farm</p>
-                <p className="text-xs text-muted">
-                  Link your district, acreage, and tea clones to track plot health.
-                </p>
-              </div>
+          {/* Field Advisory Strip */}
+          <div className="rounded-[26px] bg-surface px-4 py-3.5 flex items-start gap-3">
+            <div className="w-9 h-9 rounded-full bg-[#111312] text-lime flex items-center justify-center shrink-0 mt-0.5">
+              <Lightbulb size={16} strokeWidth={2.2} />
             </div>
-            <Button size="sm" onClick={() => navigate('/farms')}>
-              <Plus size={15} />
-              <span>Add Farm</span>
-            </Button>
-          </Card>
-        ) : (
-          <Card className="p-0 overflow-hidden divide-y divide-border">
-            {cropHealthRows.slice(0, 4).map((row) => (
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-text-primary">Field insight</span>
+                <button
+                  type="button"
+                  onClick={() => navigate('/analytics')}
+                  className="text-[11px] font-semibold text-text-secondary hover:text-text-primary cursor-pointer"
+                >
+                  Details →
+                </button>
+              </div>
+              <p className="text-xs text-text-secondary leading-relaxed line-clamp-2">{insightText}</p>
+            </div>
+          </div>
+
+          {/* Crop Health & Farms Clean List */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-sm font-bold text-text-primary">Crop Health</h2>
               <button
-                key={row.id}
                 type="button"
                 onClick={() => navigate('/farms')}
-                className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-surface-muted/60 transition-colors cursor-pointer"
+                className="text-xs font-semibold text-text-secondary hover:text-text-primary cursor-pointer"
               >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-11 h-11 rounded-full bg-accent text-primary flex items-center justify-center shrink-0">
-                    <Sprout size={20} />
+                View all →
+              </button>
+            </div>
+
+            {dataLoading ? (
+              <Skeleton className="h-32 rounded-[28px]" />
+            ) : cropHealthRows.length === 0 ? (
+              <Card className="p-4 flex items-center justify-between gap-3 rounded-[28px]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-full bg-[#111312] text-lime flex items-center justify-center shrink-0">
+                    <Leaf size={18} />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-text-primary truncate">{row.title}</p>
-                    <p className="text-xs text-muted truncate">{row.subtitle}</p>
+                    <p className="text-sm font-bold text-text-primary truncate">Add your tea farm</p>
+                    <p className="text-xs text-muted truncate">Track plots &amp; tea clones</p>
                   </div>
                 </div>
-                {row.health !== null ? (
-                  <HealthRing percent={row.health} />
-                ) : (
-                  <Badge variant="neutral">Unassessed</Badge>
-                )}
-              </button>
-            ))}
-          </Card>
-        )}
-      </div>
-
-      {/* Primary Quick Scan Row */}
-      <Card onClick={onOpenScan} className="p-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-full bg-primary text-white flex items-center justify-center shrink-0">
-            <Camera size={19} />
-          </div>
-          <div>
-            <p className="text-sm font-bold text-text-primary">ChaiQ Leaf Scan</p>
-            <p className="text-xs text-muted">Capture photo or queue offline for analysis</p>
+                <Button size="sm" variant="lime" onClick={() => navigate('/farms')}>
+                  <Plus size={14} />
+                  <span>Add</span>
+                </Button>
+              </Card>
+            ) : (
+              <Card className="p-0 overflow-hidden divide-y divide-border rounded-[28px]">
+                {cropHealthRows.slice(0, 4).map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => navigate('/farms')}
+                    className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-surface-muted/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-[#111312] text-lime flex items-center justify-center shrink-0">
+                        <Sprout size={17} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-text-primary truncate">{row.title}</p>
+                        <p className="text-xs text-muted truncate">{row.subtitle}</p>
+                      </div>
+                    </div>
+                    {row.health !== null ? (
+                      <HealthRing percent={row.health} />
+                    ) : (
+                      <span className="text-xs font-semibold text-muted shrink-0">Unassessed</span>
+                    )}
+                  </button>
+                ))}
+              </Card>
+            )}
           </div>
         </div>
-        <ChevronRight size={18} className="text-muted shrink-0" />
-      </Card>
+      </div>
     </div>
   );
 }
@@ -1767,6 +2017,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
     syncingOffline,
     syncOfflineQueue,
     clearOfflineQueue,
+    selectDistrictLocation,
     signIn,
     signInRedirect,
     signOut,
@@ -1783,7 +2034,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
   const [profileForm, setProfileForm] = useState({
     displayName: profile?.displayName || '',
     phone: profile?.phone || '',
-    district: profile?.district || 'Kabarole',
+    district: profile?.district || 'Kampala',
     subCounty: profile?.subCounty || '',
     organisationId: profile?.organisationId || '',
   });
@@ -1793,7 +2044,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
     setProfileForm({
       displayName: profile.displayName || '',
       phone: profile.phone || '',
-      district: profile.district || 'Kabarole',
+      district: profile.district || 'Kampala',
       subCounty: profile.subCounty || '',
       organisationId: profile.organisationId || '',
     });
@@ -1842,20 +2093,38 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
         updates.organisationName = nextOrgName;
       }
 
-      await updateDoc(doc(db, 'users', profile.uid), updates);
+      if (auth.currentUser && profile.uid !== 'guest-local') {
+        await updateDoc(doc(db, 'users', profile.uid), updates);
+      } else {
+        saveGuestProfileData(updates);
+      }
+
+      try {
+        localStorage.setItem(LOCATION_MODE_KEY, 'manual');
+        localStorage.setItem(MANUAL_DISTRICT_KEY, parsed.district);
+      } catch {
+        // Ignore storage errors
+      }
+
       setProfile({
         ...profile,
         ...updates,
       });
 
-      await logAuditEvent({
-        action: 'UPDATE_PROFILE',
-        entityType: 'user',
-        entityId: profile.uid,
-        organisationId: nextOrgId || undefined,
-        actorRole: profile.role,
-        details: `Updated account settings (${parsed.district})`,
-      });
+      if (parsed.district !== profile.district) {
+        await selectDistrictLocation(parsed.district);
+      }
+
+      if (auth.currentUser && profile.uid !== 'guest-local') {
+        await logAuditEvent({
+          action: 'UPDATE_PROFILE',
+          entityType: 'user',
+          entityId: profile.uid,
+          organisationId: nextOrgId || undefined,
+          actorRole: profile.role,
+          details: `Updated account settings (${parsed.district})`,
+        });
+      }
 
       setProfileSavedMsg('Account details updated.');
       addToast('Settings Saved', 'Your profile and district preferences are saved.', 'success');
@@ -1873,10 +2142,14 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
   const handleLanguageChange = async (lang: SupportedLanguage) => {
     setSavingLang(true);
     try {
-      await updateDoc(doc(db, 'users', profile.uid), {
-        preferredLanguage: lang,
-        updatedAt: Timestamp.now(),
-      });
+      if (auth.currentUser && profile.uid !== 'guest-local') {
+        await updateDoc(doc(db, 'users', profile.uid), {
+          preferredLanguage: lang,
+          updatedAt: Timestamp.now(),
+        });
+      } else {
+        saveGuestProfileData({ preferredLanguage: lang });
+      }
       setProfile({ ...profile, preferredLanguage: lang });
       addToast('Language Updated', `Voice guidance set to ${lang}.`, 'success');
     } catch (err: any) {
@@ -2381,8 +2654,8 @@ function AppShell() {
     <div className="min-h-screen bg-background text-text-primary font-sans">
       {showOnboarding && <Onboarding onComplete={completeOnboarding} />}
 
-      {/* Mobile Compact Sticky App Bar (48px + 64px bottom bar = 112px <= 15% viewport) */}
-      <header className="md:hidden sticky top-0 z-30 h-12 bg-background/90 backdrop-blur-md px-3 flex items-center justify-between gap-2 no-print">
+      {/* Mobile Compact Sticky App Bar */}
+      <header className="md:hidden sticky top-0 z-30 h-11 bg-background/90 backdrop-blur-md px-4 flex items-center justify-between gap-2 no-print">
         {isHomeRoute ? (
           <button
             type="button"
@@ -2422,16 +2695,16 @@ function AppShell() {
           >
             <Bell size={16} />
             {alerts.length > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-danger" />
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-lime border border-[#111312]" />
             )}
           </button>
         </div>
       </header>
 
-      {/* Desktop Top Navigation Bar */}
-      <header className="hidden md:block sticky top-0 z-30 bg-surface border-b border-border no-print">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6">
+      {/* Desktop Top Navigation Bar (Clean 3-Zone Contract) */}
+      <header className="hidden md:block sticky top-0 z-30 bg-background/90 backdrop-blur-md border-b border-border no-print">
+        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+          <div className="flex items-center gap-5 shrink-0">
             <button
               type="button"
               onClick={() => navigate('/')}
@@ -2440,16 +2713,15 @@ function AppShell() {
               <Logo size="sm" showText />
             </button>
 
-            {/* Primary Workspace Switcher */}
             {canAccessOrg && (
-              <div className="flex items-center gap-1 bg-background p-1 rounded-xl border border-border">
+              <div className="flex items-center gap-1 bg-surface p-1 rounded-full">
                 <button
                   type="button"
                   onClick={() => navigate('/')}
                   className={cn(
-                    'px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors',
+                    'px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
                     activeWorkspace === 'farmer'
-                      ? 'bg-surface text-text-primary shadow-xs'
+                      ? 'bg-[#111312] text-white dark:bg-lime dark:text-[#111312]'
                       : 'text-muted hover:text-text-primary'
                   )}
                 >
@@ -2459,9 +2731,9 @@ function AppShell() {
                   type="button"
                   onClick={() => navigate('/org')}
                   className={cn(
-                    'px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors',
+                    'px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0',
                     activeWorkspace === 'org'
-                      ? 'bg-surface text-text-primary shadow-xs'
+                      ? 'bg-[#111312] text-white dark:bg-lime dark:text-[#111312]'
                       : 'text-muted hover:text-text-primary'
                   )}
                 >
@@ -2471,15 +2743,13 @@ function AppShell() {
             )}
           </div>
 
-          {/* Farmer Route Links on Desktop */}
           {activeWorkspace === 'farmer' && (
-            <nav className="flex items-center gap-1">
+            <nav className="flex items-center gap-6">
               {[
                 { label: 'Home', path: '/' },
                 { label: 'My Farms', path: '/farms' },
                 { label: 'Analytics', path: '/analytics' },
                 { label: 'Marketplace', path: '/marketplace' },
-                { label: 'Alerts', path: '/alerts' },
                 { label: 'Profile', path: '/settings' },
               ].map((item) => {
                 const active = location.pathname === item.path;
@@ -2489,10 +2759,10 @@ function AppShell() {
                     type="button"
                     onClick={() => navigate(item.path)}
                     className={cn(
-                      'px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors',
+                      'py-1.5 text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors border-b-2',
                       active
-                        ? 'bg-accent text-primary'
-                        : 'text-text-secondary hover:bg-surface-muted'
+                        ? 'text-text-primary border-lime'
+                        : 'text-muted border-transparent hover:text-text-primary'
                     )}
                   >
                     {item.label}
@@ -2503,16 +2773,10 @@ function AppShell() {
           )}
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {!isOnline && (
-              <Badge variant="warning">
-                <WifiOff size={12} />
-                <span>Offline</span>
-              </Badge>
-            )}
             <ThemeToggleButton />
-            <Button size="sm" onClick={() => openScanner(null)}>
+            <Button size="sm" variant="lime" onClick={() => openScanner(null)}>
               <Camera size={15} />
-              <span>New Scan</span>
+              <span>Scan leaf</span>
             </Button>
           </div>
         </div>
@@ -2522,7 +2786,7 @@ function AppShell() {
       <main
         className={cn(
           'mx-auto px-4 sm:px-6 py-4 sm:py-7',
-          activeWorkspace === 'farmer' ? 'max-w-3xl lg:max-w-5xl' : 'max-w-7xl'
+          activeWorkspace === 'farmer' ? 'max-w-3xl lg:max-w-6xl' : 'max-w-7xl'
         )}
       >
         <Routes>
@@ -2559,6 +2823,7 @@ function AppShell() {
                 farms={farms}
                 plotsByFarm={plotsByFarm}
                 organisations={organisations}
+                weather={weather}
                 onProfileUpdated={(updated) => setProfile(updated)}
                 onScanFarm={(farmId) => openScanner(null, farmId)}
                 autoOpenSoil={autoOpenSoil}
@@ -2568,7 +2833,7 @@ function AppShell() {
           />
           <Route
             path="/marketplace"
-            element={<Marketplace defaultDistrict={profile.district || 'Kabarole'} />}
+            element={<Marketplace defaultDistrict={profile.district || 'Kampala'} />}
           />
           <Route path="/alerts" element={<AlertsPage />} />
           <Route
@@ -2596,72 +2861,46 @@ function AppShell() {
         </Routes>
       </main>
 
-      {/* Mobile 5-Tab Bottom Navigation: Home, My Farms, Scan, Marketplace, Profile */}
+      {/* Mobile Circular Icon Navigation Dock */}
       <nav
         aria-label="Primary Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-surface/95 backdrop-blur-md border-t border-border h-16 px-2 flex items-center justify-around no-print"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-background/92 backdrop-blur-md h-[72px] px-4 flex items-center justify-around no-print"
       >
         {[
           { label: 'Home', path: '/', icon: HomeIcon },
-          { label: 'My Farms', path: '/farms', icon: Sprout },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = location.pathname === item.path;
-          return (
-            <button
-              key={item.path}
-              type="button"
-              onClick={() => navigate(item.path)}
-              className={cn(
-                'flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[44px] py-1 active:scale-95 transition-transform cursor-pointer',
-                active ? 'text-primary' : 'text-muted'
-              )}
-            >
-              <Icon size={20} strokeWidth={active ? 2.4 : 1.9} />
-              <span className="text-[11px] font-semibold">{item.label}</span>
-            </button>
-          );
-        })}
-
-        {/* Center Elevated Green Scan Button */}
-        <div className="relative -mt-6 flex flex-col items-center">
-          <button
-            type="button"
-            aria-label="Open ChaiQ Scan"
-            onClick={() => openScanner(null)}
-            className="w-14 h-14 rounded-full bg-primary text-white border-4 border-background shadow-md flex items-center justify-center hover:bg-primary-dark active:scale-95 transition-transform cursor-pointer"
-          >
-            <ScanLine size={23} />
-          </button>
-          <span className="text-[11px] font-semibold text-text-secondary mt-0.5">Scan</span>
-        </div>
-
-        {[
+          { label: 'Farms', path: '/farms', icon: Sprout },
+          { label: 'Scan', path: '__scan__', icon: ScanLine },
           { label: 'Market', path: '/marketplace', icon: ShoppingBag },
           { label: 'Profile', path: '/settings', icon: UserIcon },
         ].map((item) => {
           const Icon = item.icon;
+          const isScan = item.path === '__scan__';
           const isProfileActive =
             item.path === '/settings' &&
             (location.pathname === '/settings' ||
               location.pathname === '/analytics' ||
               location.pathname === '/alerts');
-          const active = location.pathname === item.path || isProfileActive;
+          const active = !isScan && (location.pathname === item.path || isProfileActive);
+
           return (
             <button
               key={item.path}
               type="button"
-              onClick={() => navigate(item.path)}
+              aria-label={item.label}
+              onClick={() => (isScan ? openScanner(null) : navigate(item.path))}
               className={cn(
-                'flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[44px] py-1 active:scale-95 transition-transform cursor-pointer relative',
-                active ? 'text-primary' : 'text-muted'
+                'relative w-12 h-12 rounded-full flex items-center justify-center transition-all active:scale-95 cursor-pointer',
+                active
+                  ? 'bg-lime text-[#111312] shadow-xs'
+                  : isScan
+                  ? 'bg-[#111312] text-lime dark:bg-white dark:text-[#111312]'
+                  : 'bg-surface text-text-primary hover:bg-surface-muted'
               )}
             >
-              <Icon size={20} strokeWidth={active ? 2.4 : 1.9} />
+              <Icon size={20} strokeWidth={active ? 2.4 : 2} />
               {item.path === '/settings' && alerts.length > 0 && (
-                <span className="absolute top-1.5 right-3.5 w-2 h-2 rounded-full bg-danger" />
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-danger" />
               )}
-              <span className="text-[11px] font-semibold">{item.label}</span>
             </button>
           );
         })}

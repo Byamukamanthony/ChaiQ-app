@@ -1,6 +1,7 @@
-import { Farm } from '../types/agritech';
+import { Farm, FarmPlot } from '../types/agritech';
 
 const FARMS_KEY = 'chaiq.local.farms';
+const PLOTS_KEY = 'chaiq.local.plots';
 const READINGS_KEY = 'chaiq.local.environmentalReadings';
 const EVENT_NAME = 'chaiq-local-farms-updated';
 
@@ -9,8 +10,10 @@ const notify = () => window.dispatchEvent(new CustomEvent(EVENT_NAME));
 export function getLocalFarms(): Farm[] {
   try {
     const raw = localStorage.getItem(FARMS_KEY);
-    return raw ? JSON.parse(raw) as Farm[] : [];
-  } catch { return []; }
+    return raw ? (JSON.parse(raw) as Farm[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function saveLocalFarm(farm: Farm): void {
@@ -25,7 +28,39 @@ export function saveLocalFarm(farm: Farm): void {
 export function deleteLocalFarm(farmId: string): void {
   localStorage.setItem(FARMS_KEY, JSON.stringify(getLocalFarms().filter((farm) => farm.id !== farmId)));
   localStorage.removeItem(`${READINGS_KEY}.${farmId}`);
+  const allPlots = getAllLocalPlots();
+  delete allPlots[farmId];
+  localStorage.setItem(PLOTS_KEY, JSON.stringify(allPlots));
   notify();
+}
+
+export function getAllLocalPlots(): Record<string, FarmPlot[]> {
+  try {
+    const raw = localStorage.getItem(PLOTS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, FarmPlot[]>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalPlot(farmId: string, plot: FarmPlot): void {
+  const all = getAllLocalPlots();
+  const existing = Array.isArray(all[farmId]) ? all[farmId] : [];
+  const idx = existing.findIndex((p) => p.id === plot.id);
+  if (idx >= 0) existing[idx] = plot;
+  else existing.unshift(plot);
+  all[farmId] = existing;
+  localStorage.setItem(PLOTS_KEY, JSON.stringify(all));
+  notify();
+}
+
+export function deleteLocalPlot(farmId: string, plotId: string): void {
+  const all = getAllLocalPlots();
+  if (Array.isArray(all[farmId])) {
+    all[farmId] = all[farmId].filter((p) => p.id !== plotId);
+    localStorage.setItem(PLOTS_KEY, JSON.stringify(all));
+    notify();
+  }
 }
 
 export function saveLocalEnvironmentalReading(farmId: string, values: Record<string, unknown>): void {
@@ -42,8 +77,13 @@ export function saveLocalEnvironmentalReading(farmId: string, values: Record<str
 }
 
 export function getLocalEnvironmentalReadings(farmId: string) {
-  try { return JSON.parse(localStorage.getItem(`${READINGS_KEY}.${farmId}`) || '[]'); }
-  catch { return []; }
+  try {
+    return JSON.parse(localStorage.getItem(`${READINGS_KEY}.${farmId}`) || '[]');
+  } catch {
+    return [];
+  }
 }
 
-export function localFarmEventName(): string { return EVENT_NAME; }
+export function localFarmEventName(): string {
+  return EVENT_NAME;
+}

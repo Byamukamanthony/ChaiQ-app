@@ -220,12 +220,12 @@ export default function FarmerAnalyticsView({
             <svg viewBox="0 0 320 112" className="w-full h-32">
               <defs>
                 <linearGradient id="chaiqCurveFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#3C9452" stopOpacity="0.22" />
-                  <stop offset="100%" stopColor="#3C9452" stopOpacity="0.01" />
+                  <stop offset="0%" stopColor="#BAEC34" stopOpacity="0.35" />
+                  <stop offset="100%" stopColor="#BAEC34" stopOpacity="0.01" />
                 </linearGradient>
               </defs>
               <path d={areaD} fill="url(#chaiqCurveFill)" />
-              <path d={pathD} fill="none" stroke="var(--brand-primary)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+              <path d={pathD} fill="none" stroke="var(--brand-secondary)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
               {chartPoints.map((p, idx) => (
                 <circle
                   key={idx}
@@ -233,8 +233,8 @@ export default function FarmerAnalyticsView({
                   cy={p.y}
                   r={selectedDayIndex === idx ? 5 : 3.5}
                   onClick={() => setSelectedDayIndex(idx)}
-                  className={selectedDayIndex === idx ? 'fill-primary cursor-pointer' : 'fill-surface cursor-pointer'}
-                  stroke="var(--brand-primary)"
+                  className={selectedDayIndex === idx ? 'fill-lime cursor-pointer' : 'fill-surface cursor-pointer'}
+                  stroke="var(--brand-secondary)"
                   strokeWidth="2"
                 />
               ))}
@@ -245,9 +245,9 @@ export default function FarmerAnalyticsView({
                   key={i}
                   type="button"
                   onClick={() => setSelectedDayIndex(i)}
-                  className={`py-1 rounded-md cursor-pointer transition-colors ${
+                  className={`py-1 rounded-full cursor-pointer transition-colors ${
                     selectedDayIndex === i
-                      ? 'text-primary font-bold bg-accent/70'
+                      ? 'text-[#111312] font-bold bg-lime'
                       : 'text-muted hover:text-text-primary'
                   }`}
                 >
@@ -405,13 +405,13 @@ export default function FarmerAnalyticsView({
       </Card>
 
       {/* Tea Botanical Insight Callout */}
-      <div className="rounded-[24px] bg-[#133A22] dark:bg-[#142D1E] text-white p-5 flex items-start gap-3.5">
-        <div className="w-10 h-10 rounded-full bg-[#BCE836] text-[#133A22] flex items-center justify-center shrink-0">
+      <div className="rounded-[28px] bg-[#111312] text-white p-5 flex items-start gap-3.5">
+        <div className="w-10 h-10 rounded-full bg-lime text-[#111312] flex items-center justify-center shrink-0">
           <Lightbulb size={19} strokeWidth={2.2} />
         </div>
         <div className="space-y-1 min-w-0">
-          <span className="text-xs font-bold text-[#BCE836] block">Insight</span>
-          <p className="text-xs text-white/85 leading-relaxed">{insightCopy}</p>
+          <span className="text-xs font-bold text-lime block">Insight</span>
+          <p className="text-xs text-white/80 leading-relaxed">{insightCopy}</p>
         </div>
       </div>
 

@@ -28,7 +28,7 @@ import {
   orderBy,
   query,
 } from '../../lib/firebase';
-import { Farm, FarmPlot, Organisation, UserProfile } from '../../types/agritech';
+import { Farm, FarmPlot, Organisation, UserProfile, WeatherData } from '../../types/agritech';
 import {
   UGANDA_TEA_DISTRICTS,
   UGANDA_TEA_VARIETIES,
@@ -38,7 +38,14 @@ import Card from '../Card';
 import Button from '../Button';
 import Badge from '../Badge';
 import { logAuditEvent } from '../../lib/auditService';
-import { deleteLocalFarm, getLocalEnvironmentalReadings, saveLocalEnvironmentalReading, saveLocalFarm } from '../../lib/localFarmStore';
+import {
+  deleteLocalFarm,
+  deleteLocalPlot,
+  getLocalEnvironmentalReadings,
+  saveLocalEnvironmentalReading,
+  saveLocalFarm,
+  saveLocalPlot,
+} from '../../lib/localFarmStore';
 
 const profileSchema = z.object({
   displayName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(100),
@@ -88,6 +95,7 @@ interface FarmerFarmsViewProps {
   farms: Farm[];
   plotsByFarm: Record<string, FarmPlot[]>;
   organisations: Organisation[];
+  weather?: WeatherData | null;
   onProfileUpdated: (updated: UserProfile) => void;
   onScanFarm?: (farmId: string) => void;
   autoOpenSoil?: boolean;
@@ -99,6 +107,7 @@ export default function FarmerFarmsView({
   farms,
   plotsByFarm,
   organisations,
+  weather = null,
   onProfileUpdated,
   onScanFarm,
   autoOpenSoil = false,
@@ -303,6 +312,20 @@ export default function FarmerFarmsView({
         }
       }
 
+      if (profile.uid === 'guest-local') {
+        try {
+          const prev = JSON.parse(localStorage.getItem('chaiq_guest_profile_v1') || '{}');
+          localStorage.setItem('chaiq_guest_profile_v1', JSON.stringify({ ...prev, ...updates }));
+          localStorage.setItem('chaiq_location_mode', 'manual');
+          localStorage.setItem('chaiq_manual_district', parsed.district);
+        } catch {
+          // Ignore storage errors
+        }
+        onProfileUpdated({ ...profile, ...updates });
+        setFeedback({ type: 'success', message: 'Farmer registration profile saved.' });
+        return;
+      }
+
       const profileRef = doc(db, 'users', profile.uid);
       try {
         await updateDoc(profileRef, updates);
@@ -325,6 +348,12 @@ export default function FarmerFarmsView({
         } else {
           throw writeErr;
         }
+      }
+      try {
+        localStorage.setItem('chaiq_location_mode', 'manual');
+        localStorage.setItem('chaiq_manual_district', parsed.district);
+      } catch {
+        // Ignore storage errors
       }
       onProfileUpdated({ ...profile, ...updates });
       await logAuditEvent({
@@ -535,7 +564,11 @@ export default function FarmerFarmsView({
         if (parsed.healthScore !== undefined) {
           plotUpdates.healthScore = parsed.healthScore;
         }
-        await updateDoc(doc(db, `farms/${plotModalFarmId}/plots`, editingPlot.id), plotUpdates);
+        if (profile.uid === 'guest-local') {
+          saveLocalPlot(plotModalFarmId, { ...editingPlot, ...plotUpdates } as FarmPlot);
+        } else {
+          await updateDoc(doc(db, `farms/${plotModalFarmId}/plots`, editingPlot.id), plotUpdates);
+        }
         setPlotModalFarmId(null);
         setEditingPlot(null);
         setFeedback({ type: 'success', message: `Tea block "${parsed.name}" updated.` });
@@ -557,7 +590,11 @@ export default function FarmerFarmsView({
           payload.organisationId = targetFarm?.organisationId || profile.organisationId;
         }
 
-        await addDoc(collection(db, `farms/${plotModalFarmId}/plots`), payload);
+        if (profile.uid === 'guest-local') {
+          saveLocalPlot(plotModalFarmId, { ...payload, id: `local-plot-${Date.now()}` } as FarmPlot);
+        } else {
+          await addDoc(collection(db, `farms/${plotModalFarmId}/plots`), payload);
+        }
         setPlotModalFarmId(null);
         setFeedback({ type: 'success', message: `Tea block "${parsed.name}" added.` });
       }
@@ -576,7 +613,11 @@ export default function FarmerFarmsView({
     setSubmitting(true);
     setFeedback(null);
     try {
-      await deleteDoc(doc(db, `farms/${farmId}/plots`, plot.id));
+      if (profile.uid === 'guest-local') {
+        deleteLocalPlot(farmId, plot.id);
+      } else {
+        await deleteDoc(doc(db, `farms/${farmId}/plots`, plot.id));
+      }
       setConfirmDeletePlotId(null);
       setFeedback({ type: 'success', message: `Plot "${plot.name}" removed.` });
     } catch (err: any) {
@@ -681,19 +722,28 @@ export default function FarmerFarmsView({
                       <span>
                         Moisture:{' '}
                         <strong className="text-text-primary">
-                          {farm.soilMoisture !== undefined ? `${farm.soilMoisture}%` : 'Not logged'}
+                          {farm.soilMoisture !== undefined
+                            ? `${farm.soilMoisture}%`
+                            : weather?.soilMoisturePct !== undefined
+                            ? `${weather.soilMoisturePct}% · Area`
+                            : 'Not logged'}
                         </strong>
                       </span>
                       <span>
                         pH:{' '}
                         <strong className="text-text-primary">
-                          {farm.soilPh !== undefined ? farm.soilPh : '--'}
+                          {farm.soilPh !== undefined
+                            ? farm.soilPh
+                            : weather?.soilPh !== undefined
+                            ? `${weather.soilPh} · Area`
+                            : '--'}
                         </strong>
                       </span>
                       <span>
                         N:{' '}
                         <strong className="text-text-primary">
-                          {farm.nitrogenLevel || '--'}
+                          {farm.nitrogenLevel ||
+                            (weather?.nitrogenLevel ? `${weather.nitrogenLevel} · Area` : '--')}
                         </strong>
                       </span>
                     </div>

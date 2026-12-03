@@ -3,38 +3,38 @@
 
 :root {
   color-scheme: light;
-  --bg-canvas: #FFFFFF;
-  --bg-surface: #F4F5F2;
-  --bg-surface-muted: #EAECE7;
-  --border-subtle: rgba(20, 22, 21, 0.08);
-  --brand-primary: #226A37;
-  --brand-primary-dark: #184E28;
-  --brand-secondary: #5D9C59;
-  --brand-accent: #E9F3EC;
-  --brand-lime: #BCE836;
-  --brand-lime-hover: #AEDB28;
-  --bg-insight: #141615;
-  --text-main: #141615;
-  --text-body: #4A4E4B;
-  --text-muted: #747975;
+  --bg-canvas: #FAFAFA;
+  --bg-surface: #EDEEEC;
+  --bg-surface-muted: #E2E4E1;
+  --border-subtle: rgba(17, 19, 18, 0.08);
+  --brand-primary: #111312;
+  --brand-primary-dark: #252826;
+  --brand-secondary: #1E6F3C;
+  --brand-accent: #EFF8D4;
+  --brand-lime: #BAEC34;
+  --brand-lime-hover: #ACE026;
+  --bg-insight: #111312;
+  --text-main: #111312;
+  --text-body: #4E5350;
+  --text-muted: #767B78;
 }
 
 .dark {
   color-scheme: dark;
-  --bg-canvas: #050505;
-  --bg-surface: #0B0B0B;
-  --bg-surface-muted: #121212;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --brand-primary: #4BB567;
-  --brand-primary-dark: #379450;
-  --brand-secondary: #6FB96A;
-  --brand-accent: #182C1E;
-  --brand-lime: #BCE836;
-  --brand-lime-hover: #C8F14B;
-  --bg-insight: #101010;
-  --text-main: #F4F6F4;
+  --bg-canvas: #070808;
+  --bg-surface: #141615;
+  --bg-surface-muted: #1E211F;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --brand-primary: #BAEC34;
+  --brand-primary-dark: #ACE026;
+  --brand-secondary: #5CC378;
+  --brand-accent: #1B2415;
+  --brand-lime: #BAEC34;
+  --brand-lime-hover: #C8F44A;
+  --bg-insight: #141615;
+  --text-main: #F6F7F6;
   --text-body: #B8BEB9;
-  --text-muted: #88908A;
+  --text-muted: #888E8A;
 }
 
 @theme inline {
@@ -71,7 +71,7 @@
   }
 
   body {
-    @apply bg-background text-text-primary antialiased selection:bg-primary/15 selection:text-primary transition-colors duration-150;
+    @apply bg-background text-text-primary antialiased selection:bg-lime/40 selection:text-[#111312] transition-colors duration-150;
     min-height: 100vh;
     overflow-x: hidden;
   }
@@ -85,6 +85,11 @@
 @layer utilities {
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  .display-hero {
+    letter-spacing: -0.04em;
+    line-height: 0.98;
   }
 
   .no-scrollbar::-webkit-scrollbar {

@@ -12,10 +12,10 @@ export default function Chip({ children, active = false, onClick }: ChipProps) {
       type="button"
       onClick={onClick}
       className={cn(
-        'min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors border whitespace-nowrap shrink-0 cursor-pointer',
+        'min-h-[36px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer',
         active
-          ? 'bg-primary border-primary text-white'
-          : 'bg-surface border-border text-text-secondary hover:bg-surface-muted'
+          ? 'bg-[#111312] text-white dark:bg-lime dark:text-[#111312]'
+          : 'bg-surface text-text-secondary hover:bg-surface-muted'
       )}
     >
       {children}

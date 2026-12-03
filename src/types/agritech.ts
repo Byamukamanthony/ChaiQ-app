@@ -177,6 +177,7 @@ export interface WeatherData {
   elevationM?: number;
   precipitationMm?: number;
   locationSource?: 'gps' | 'district';
+  resolvedDistrict?: string;
 }
 
 export interface AuditLogEntry {

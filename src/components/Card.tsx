@@ -12,8 +12,8 @@ const Card = React.memo(({ children, className, onClick }: CardProps) => {
     <div
       onClick={onClick}
       className={cn(
-        'bg-surface rounded-[24px] p-5 transition-all duration-150',
-        onClick && 'cursor-pointer hover:bg-surface-muted/80 active:scale-[0.99]',
+        'bg-surface rounded-[28px] p-5 transition-all duration-150',
+        onClick && 'cursor-pointer hover:bg-surface-muted active:scale-[0.99]',
         className
       )}
     >

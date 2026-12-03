@@ -9,12 +9,12 @@ interface BadgeProps {
 
 export default function Badge({ children, variant = 'neutral', className }: BadgeProps) {
   const variants: Record<NonNullable<BadgeProps['variant']>, string> = {
-    low: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+    low: 'bg-lime/35 text-[#111312] dark:bg-lime/20 dark:text-lime',
     medium: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
-    high: 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
-    success: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+    high: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+    success: 'bg-lime/35 text-[#111312] dark:bg-lime/20 dark:text-lime',
     warning: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
-    danger: 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
+    danger: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
     info: 'bg-surface-muted text-text-secondary',
     neutral: 'bg-surface-muted text-text-secondary',
   };

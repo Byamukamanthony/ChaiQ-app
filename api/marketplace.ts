@@ -96,7 +96,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     console.warn('[marketplace] supplier catalogue fetch failed', error);
   }
 
-  const imageUrls = await Promise.all(ITEMS.map((item) => fetchProductImage(item.sourceUrl)));\n  const items = ITEMS.map((item, index) => {
+  const imageUrls = await Promise.all(ITEMS.map((item) => fetchProductImage(item.sourceUrl)));
+  const items = ITEMS.map((item, index) => {
     const livePrice = catalogueText ? findLivePrice(catalogueText, item.aliases) : null;
     const foundInLivePage = Boolean(livePrice);
     const currentPrice = livePrice?.amount ?? item.price;
@@ -110,7 +111,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       category: item.category,
       seller: 'Odaah Marketplace',
       district: 'Uganda',
-      sourceUrl: item.sourceUrl,\n      imageUrl: imageUrls[index],
+      sourceUrl: item.sourceUrl,
+      imageUrl: imageUrls[index],
       sourceName: 'Odaah Marketplace',
       sourceReachable: catalogueReachable,
       foundInLiveCatalogue: foundInLivePage,

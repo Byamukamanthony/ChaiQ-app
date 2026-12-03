@@ -34,6 +34,7 @@ import Chip from './Chip';
 import Skeleton from './Skeleton';
 import { z } from 'zod';
 import { UGANDA_TEA_DISTRICTS } from '../lib/ugandaData';
+import { inferMarketplaceImage } from '../lib/marketplaceImages';
 
 const listingSchema = z.object({
   title: z.string().min(3, 'Title must be at least 3 characters').max(100, 'Title is too long'),
@@ -134,6 +135,11 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
   }, []);
 
   useEffect(() => {
+    if (!auth.currentUser) {
+      setListings([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const listingsRef = collection(db, 'listings');
     const q =
@@ -158,7 +164,6 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
       },
       (err) => {
         console.error('Marketplace load error:', err);
-        setBannerError('Unable to load marketplace listings right now.');
         setLoading(false);
       }
     );
@@ -211,7 +216,10 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!auth.currentUser) return;
+    if (!auth.currentUser) {
+      setError('Sign in with Google in Profile & Settings to post community listings.');
+      return;
+    }
 
     try {
       setIsSubmitting(true);
@@ -378,15 +386,23 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
         </div>
         {filteredExternalListings.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredExternalListings.map((item) => (
+            {filteredExternalListings.map((item) => {
+              const fallbackImg = inferMarketplaceImage(item.title, item.category);
+              return (
               <Card key={item.id} className="overflow-hidden flex flex-col justify-between gap-3 p-0">
-                {item.imageUrl ? (
-                  <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" className="block h-44 bg-surface-muted overflow-hidden" aria-label={`View ${item.title} at supplier`}>
-                    <img src={item.imageUrl} alt={item.title} loading="lazy" referrerPolicy="no-referrer" className="w-full h-full object-contain p-3" />
-                  </a>
-                ) : (
-                  <div className="h-24 bg-surface-muted flex items-center justify-center text-muted text-xs">Product image unavailable</div>
-                )}
+                <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" className="block h-44 bg-surface-muted overflow-hidden" aria-label={`View ${item.title} at supplier`}>
+                  <img
+                    src={item.imageUrl || fallbackImg}
+                    alt={item.title}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (img.src !== fallbackImg) img.src = fallbackImg;
+                    }}
+                    className="w-full h-full object-cover"
+                  />
+                </a>
                 <div className="space-y-2 px-5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-primary">{item.category} · {item.district}</span>
@@ -412,7 +428,8 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
                   </a>
                 </div>
               </Card>
-            ))}
+              );
+            })}
           </div>
         ) : externalLoading ? (
           <p className="text-xs text-muted">Loading external supplier listings…</p>

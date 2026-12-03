@@ -72,8 +72,11 @@ const telemetry = {
   weatherRequestsCount: 0,
 };
 
-// Uganda tea district coordinates (primary 12 + neighboring tea zones/cities)
+import marketplaceHandler from './api/marketplace.ts';
+
+// Uganda tea district coordinates (primary districts + urban hubs)
 const UGANDA_DISTRICT_COORDS: Record<string, { lat: number; lon: number }> = {
+  Kampala: { lat: 0.3476, lon: 32.5825 },
   Kabarole: { lat: 0.6617, lon: 30.2748 },
   'Fort Portal': { lat: 0.6617, lon: 30.2748 },
   Bushenyi: { lat: -0.5435, lon: 30.1972 },
@@ -87,7 +90,8 @@ const UGANDA_DISTRICT_COORDS: Record<string, { lat: number; lon: number }> = {
   Buikwe: { lat: 0.3144, lon: 33.0056 },
   Wakiso: { lat: 0.4044, lon: 32.4594 },
   Kyenjojo: { lat: 0.6197, lon: 30.6214 },
-  Kampala: { lat: 0.3476, lon: 32.5825 },
+  Entebbe: { lat: 0.0512, lon: 32.4637 },
+  Jinja: { lat: 0.4479, lon: 33.2026 },
   Mbarara: { lat: -0.6072, lon: 30.6545 },
   Mitooma: { lat: -0.6308, lon: 30.0469 },
   Kasese: { lat: 0.1833, lon: 30.0833 },
@@ -110,6 +114,11 @@ function findNearestUgandaDistrict(lat: number, lon: number): string | null {
 }
 
 const weatherCache = new Map<string, { data: any; expiresAt: number }>();
+const soilCache = new Map<
+  string,
+  { ph: number; nGkg: number; nLevel: 'Low' | 'Good' | 'Optimal'; expiresAt: number }
+>();
+let pixelGustCooldownUntil = 0;
 const liveMarketCache = new Map<
   string,
   { items: any[]; sources: { title: string; uri: string }[]; fetchedAt: string; expiresAt: number }
@@ -352,10 +361,10 @@ Return strictly JSON matching the schema:
     }
   });
 
-  app.get('/api/weather', requireAuth, async (req: AuthRequest, res: Response) => {
+  app.get('/api/weather', async (req: Request, res: Response) => {
     telemetry.weatherRequestsCount += 1;
-    const districtParam = typeof req.query.district === 'string' ? req.query.district : 'Kabarole';
-    const fallbackCoords = UGANDA_DISTRICT_COORDS[districtParam] || UGANDA_DISTRICT_COORDS.Kabarole;
+    const districtParam = typeof req.query.district === 'string' ? req.query.district : 'Kampala';
+    const fallbackCoords = UGANDA_DISTRICT_COORDS[districtParam] || UGANDA_DISTRICT_COORDS.Kampala;
 
     const latRaw = typeof req.query.lat === 'string' ? parseFloat(req.query.lat) : NaN;
     const lonRaw = typeof req.query.lon === 'string' ? parseFloat(req.query.lon) : NaN;
@@ -392,10 +401,39 @@ Return strictly JSON matching the schema:
 
       const weatherApiKey = process.env.WEATHERAPI_KEY;
       const openMeteoUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code,precipitation&hourly=soil_moisture_1_to_3cm,soil_temperature_0cm&forecast_days=1&timezone=auto`;
-      const soilUrl = `https://pixelgust.com/v1/soil?lat=${lat}&lon=${lon}`;
+      const buildSoilUrl = (qLat: number, qLon: number) =>
+        `https://pixelgust.com/v1/soil?lat=${qLat}&lon=${qLon}&property=phh2o,nitrogen&depth=0-5cm,5-15cm`;
       const bigDataCloudUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`;
       const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=14`;
       const photonUrl = `https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}`;
+
+      const fetchSoilPoint = async (qLat: number, qLon: number, ms = 2400) => {
+        if (Date.now() < pixelGustCooldownUntil) return null;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), ms);
+        try {
+          const headers: Record<string, string> = { Accept: 'application/json' };
+          if (process.env.PIXELGUST_API_KEY) headers['X-API-Key'] = process.env.PIXELGUST_API_KEY;
+          const resp = await fetch(buildSoilUrl(qLat, qLon), { headers, signal: controller.signal });
+          if (resp.status === 429) {
+            pixelGustCooldownUntil = Date.now() + 65 * 1000;
+            return null;
+          }
+          if (!resp.ok) return null;
+          return await resp.json();
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const soilGridKey = `grid:${lat.toFixed(1)},${lon.toFixed(1)}`;
+      const districtSoilKey = !hasGpsCoords
+        ? `dist:${districtParam}`
+        : `dist:${findNearestUgandaDistrict(lat, lon) || districtParam}`;
+      const cachedSoil = soilCache.get(soilGridKey) || soilCache.get(districtSoilKey);
+      const hasValidCachedSoil = Boolean(cachedSoil && cachedSoil.expiresAt > Date.now());
 
       const [weatherApiRes, openMeteoRes, soilRes, bdcRes, geoRes, photonRes] = await Promise.all([
         weatherApiKey
@@ -406,7 +444,7 @@ Return strictly JSON matching the schema:
             )
           : Promise.resolve(null),
         fetchJsonWithTimeout(openMeteoUrl, undefined, 3200),
-        fetchJsonWithTimeout(soilUrl, undefined, 2200),
+        hasValidCachedSoil ? Promise.resolve(null) : fetchSoilPoint(lat, lon, 2500),
         hasGpsCoords ? fetchJsonWithTimeout(bigDataCloudUrl, undefined, 2000) : Promise.resolve(null),
         hasGpsCoords
           ? fetchJsonWithTimeout(nominatimUrl, { 'User-Agent': 'ChaiQ-AgriTech/1.0' }, 2400)
@@ -457,14 +495,26 @@ Return strictly JSON matching the schema:
         const foundIdx = currentHourPrefix ? times.findIndex((t) => t.startsWith(currentHourPrefix)) : 0;
         const idx = foundIdx >= 0 ? foundIdx : 0;
 
-        const smArr = openMeteoRes.hourly?.soil_moisture_1_to_3cm;
-        if (Array.isArray(smArr) && typeof smArr[idx] === 'number') {
-          soilMoisturePct = Math.max(0, Math.min(100, Math.round(smArr[idx] * 100)));
+        const smArr = Array.isArray(openMeteoRes.hourly?.soil_moisture_1_to_3cm)
+          ? openMeteoRes.hourly.soil_moisture_1_to_3cm
+          : [];
+        const smVal =
+          typeof smArr[idx] === 'number'
+            ? smArr[idx]
+            : smArr.find((v: unknown): v is number => typeof v === 'number');
+        if (typeof smVal === 'number') {
+          soilMoisturePct = Math.max(0, Math.min(100, Math.round(smVal * 100)));
         }
 
-        const stArr = openMeteoRes.hourly?.soil_temperature_0cm;
-        if (Array.isArray(stArr) && typeof stArr[idx] === 'number') {
-          soilTempC = Math.round(stArr[idx]);
+        const stArr = Array.isArray(openMeteoRes.hourly?.soil_temperature_0cm)
+          ? openMeteoRes.hourly.soil_temperature_0cm
+          : [];
+        const stVal =
+          typeof stArr[idx] === 'number'
+            ? stArr[idx]
+            : stArr.find((v: unknown): v is number => typeof v === 'number');
+        if (typeof stVal === 'number') {
+          soilTempC = Math.round(stVal);
         }
       }
 
@@ -530,20 +580,80 @@ Return strictly JSON matching the schema:
         }
       }
 
-      let soilPh: number | undefined;
-      let soilNitrogenGkg: number | undefined;
-      let nitrogenLevel: 'Low' | 'Good' | 'Optimal' | undefined;
+      let resolvedDistrict: string | undefined = UGANDA_DISTRICT_COORDS[districtParam]
+        ? districtParam
+        : undefined;
+      if (hasGpsCoords) {
+        const matchDistrictFromText = (text: string) =>
+          Object.keys(UGANDA_DISTRICT_COORDS).find((d) =>
+            text.toLowerCase().includes(d.toLowerCase())
+          );
+        resolvedDistrict =
+          matchDistrictFromText(location) ||
+          findNearestUgandaDistrict(lat, lon) ||
+          undefined;
+      }
 
-      if (soilRes?.soil) {
-        const rawPh = soilRes.soil.phh2o?.['0-5cm'] ?? soilRes.soil.phh2o?.['5-15cm'];
-        if (typeof rawPh === 'number' && rawPh > 0 && rawPh <= 14) {
-          soilPh = Math.round(rawPh * 10) / 10;
+      const extractSoilValues = (candidate: any) => {
+        const soil = candidate?.soil;
+        if (!soil) return { ph: undefined, nGkg: undefined, nLevel: undefined as 'Low' | 'Good' | 'Optimal' | undefined };
+        const rawPh = soil.phh2o?.['0-5cm'] ?? soil.phh2o?.['5-15cm'];
+        const rawN = soil.nitrogen?.['0-5cm'] ?? soil.nitrogen?.['5-15cm'];
+        const ph =
+          typeof rawPh === 'number' && rawPh > 0 && rawPh <= 14
+            ? Math.round(rawPh * 10) / 10
+            : undefined;
+        const nGkg =
+          typeof rawN === 'number' && rawN >= 0
+            ? Math.round(rawN * 100) / 100
+            : undefined;
+        const nLevel: 'Low' | 'Good' | 'Optimal' | undefined =
+          typeof rawN === 'number' && rawN >= 0
+            ? rawN < 1.5
+              ? 'Low'
+              : rawN <= 3.0
+              ? 'Good'
+              : 'Optimal'
+            : undefined;
+        return { ph, nGkg, nLevel };
+      };
+
+      let { ph: soilPh, nGkg: soilNitrogenGkg, nLevel: nitrogenLevel } = hasValidCachedSoil && cachedSoil
+        ? { ph: cachedSoil.ph, nGkg: cachedSoil.nGkg, nLevel: cachedSoil.nLevel }
+        : extractSoilValues(soilRes);
+
+      // SoilGrids skips built-up city center pixels (e.g. central Kampala).
+      // Check district cache first, then try AT MOST ONE nearby non-urban pixel so we never trip rate limits.
+      if (soilPh === undefined || nitrogenLevel === undefined) {
+        const resolvedDistKey = resolvedDistrict ? `dist:${resolvedDistrict}` : '';
+        const distCached = resolvedDistKey ? soilCache.get(resolvedDistKey) : undefined;
+        if (distCached && distCached.expiresAt > Date.now()) {
+          soilPh = distCached.ph;
+          soilNitrogenGkg = distCached.nGkg;
+          nitrogenLevel = distCached.nLevel;
+        } else {
+          const anchor = resolvedDistrict ? UGANDA_DISTRICT_COORDS[resolvedDistrict] : undefined;
+          const fallbackPt =
+            anchor && (Math.abs(anchor.lat - lat) > 0.005 || Math.abs(anchor.lon - lon) > 0.005)
+              ? anchor
+              : { lat: lat + 0.04, lon };
+          const fallbackRes = await fetchSoilPoint(fallbackPt.lat, fallbackPt.lon, 2000);
+          const parsed = extractSoilValues(fallbackRes);
+          if (parsed.ph !== undefined) soilPh = parsed.ph;
+          if (parsed.nGkg !== undefined) soilNitrogenGkg = parsed.nGkg;
+          if (parsed.nLevel !== undefined) nitrogenLevel = parsed.nLevel;
         }
-        const rawN = soilRes.soil.nitrogen?.['0-5cm'] ?? soilRes.soil.nitrogen?.['5-15cm'];
-        if (typeof rawN === 'number' && rawN >= 0) {
-          soilNitrogenGkg = Math.round(rawN * 100) / 100;
-          nitrogenLevel = rawN < 1.5 ? 'Low' : rawN <= 3.0 ? 'Good' : 'Optimal';
-        }
+      }
+
+      if (soilPh !== undefined && soilNitrogenGkg !== undefined && nitrogenLevel !== undefined) {
+        const soilEntry = {
+          ph: soilPh,
+          nGkg: soilNitrogenGkg,
+          nLevel: nitrogenLevel,
+          expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        };
+        soilCache.set(soilGridKey, soilEntry);
+        if (resolvedDistrict) soilCache.set(`dist:${resolvedDistrict}`, soilEntry);
       }
 
       const payload: Record<string, any> = {
@@ -556,6 +666,7 @@ Return strictly JSON matching the schema:
         updatedAt: new Date().toISOString(),
         locationSource: hasGpsCoords ? 'gps' : 'district',
       };
+      if (resolvedDistrict) payload.resolvedDistrict = resolvedDistrict;
       if (soilMoisturePct !== undefined) payload.soilMoisturePct = soilMoisturePct;
       if (soilTempC !== undefined) payload.soilTempC = soilTempC;
       if (soilPh !== undefined) payload.soilPh = soilPh;
@@ -565,12 +676,25 @@ Return strictly JSON matching the schema:
       if (precipitationMm !== undefined) payload.precipitationMm = precipitationMm;
 
       if (!hasGpsCoords || resolvedGpsName) {
-        weatherCache.set(cacheKey, { data: payload, expiresAt: Date.now() + 10 * 60 * 1000 });
+        const hasFullSoil = soilPh !== undefined && nitrogenLevel !== undefined;
+        weatherCache.set(cacheKey, {
+          data: payload,
+          expiresAt: Date.now() + (hasFullSoil ? 10 * 60 * 1000 : 60 * 1000),
+        });
       }
       return res.json(payload);
     } catch (error) {
       console.error('Weather fetch failed:', error);
       return res.status(502).json({ error: 'Unable to fetch live weather right now.' });
+    }
+  });
+
+  app.get('/api/marketplace', async (req: Request, res: Response) => {
+    try {
+      await marketplaceHandler(req as any, res as any);
+    } catch (error) {
+      console.error('Marketplace handler failed:', error);
+      res.status(502).json({ error: 'Unable to load external marketplace catalogue.' });
     }
   });
 

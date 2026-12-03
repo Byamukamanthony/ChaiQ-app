@@ -1,5 +1,7 @@
 export const UGANDA_TEA_DISTRICTS = [
+  'Kampala',
   'Kabarole',
+  'Fort Portal',
   'Bushenyi',
   'Buhweju',
   'Mubende',
@@ -11,6 +13,13 @@ export const UGANDA_TEA_DISTRICTS = [
   'Buikwe',
   'Wakiso',
   'Kyenjojo',
+  'Entebbe',
+  'Jinja',
+  'Mbarara',
+  'Mitooma',
+  'Kasese',
+  'Mityana',
+  'Kiboga',
 ] as const;
 
 export const UGANDA_TEA_VARIETIES = [
