@@ -15,12 +15,14 @@ const inputSchema = z.object({
   farmName: z.string().max(120).optional(),
   plotName: z.string().max(100).optional(),
   notes: z.string().max(500).optional(),
+  language: z.enum(['English', 'Luganda', 'Runyankore', 'Swahili']).default('English'),
 });
 
 const outputSchema = {
   type: Type.OBJECT,
   properties: {
     diseaseName: { type: Type.STRING },
+    isHealthy: { type: Type.BOOLEAN },
     affectedArea: { type: Type.STRING },
     cause: { type: Type.STRING },
     confidence: { type: Type.NUMBER },
@@ -29,7 +31,7 @@ const outputSchema = {
     treatmentSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
     followUpDays: { type: Type.NUMBER },
   },
-  required: ['diseaseName', 'affectedArea', 'cause', 'confidence', 'severity', 'recommendedAction', 'treatmentSteps', 'followUpDays'],
+  required: ['diseaseName', 'isHealthy', 'affectedArea', 'cause', 'confidence', 'severity', 'recommendedAction', 'treatmentSteps', 'followUpDays'],
 };
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
@@ -53,7 +55,7 @@ export default async function handler(req: Req, res: Res) {
   }
 
   try {
-    const { imageBase64, mimeType, district, farmName, plotName, notes } = parsed.data;
+    const { imageBase64, mimeType, district, farmName, plotName, notes, language } = parsed.data;
     const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z+.-]+;base64,/, '').trim();
     const context = [
       district ? \`District: \${district}, Uganda\` : 'Region: Uganda tea belt',
@@ -62,20 +64,31 @@ export default async function handler(req: Req, res: Res) {
       notes ? \`Farmer notes: \${notes}\` : null,
     ].filter(Boolean).join(' | ');
 
+    const languageGuidance: Record<string, string> = {
+      English: 'Use clear, natural English.',
+      Luganda: 'Write in fluent, natural Luganda as spoken by farmers in Uganda. Use familiar agricultural vocabulary and respectful, simple phrasing. Do not translate word-for-word from English.',
+      Runyankore: 'Write in fluent, natural Runyankore as spoken in western Uganda. Use familiar farming vocabulary and respectful, simple phrasing. Do not substitute Luganda or Swahili, and do not translate word-for-word from English.',
+      Swahili: 'Write in fluent, natural East African Kiswahili that is easy for Ugandan farmers to understand. Use familiar agricultural vocabulary and respectful, simple phrasing. Do not translate word-for-word from English.',
+    };
     const prompt = \`You are a senior tea agronomist specializing in Ugandan tea cultivation (Camellia sinensis).
 Carefully analyze the attached crop photo. Consider Blister Blight, Grey Blight, Brown Blight, Red Rust, Tea Mosquito Bug Damage, Red Spider Mite, nutrient deficiencies, and healthy tea leaves.
 Context: \${context}
 
+LANGUAGE REQUIREMENT: Write every farmer-facing text field in \${language}. \${languageGuidance[language] || languageGuidance.English}
+Keep established disease names recognizable; where useful, give a short local-language explanation beside the name. Keep explanations and instructions in the requested language. Avoid awkward literal translations, unnecessary English, mixed-language sentences, and invented local disease names. Use short, practical sentences a tea farmer can understand. Preserve numbers, units, and safety warnings accurately. If a precise local term is uncertain, explain the symptom plainly rather than inventing a word.
+The 'severity' value must remain exactly Low, Medium, or High for app compatibility. The 'isHealthy' value must be true only when the plant is assessed as healthy; false otherwise.
+
 Return JSON with:
-- diseaseName: clear condition title
-- affectedArea: affected plant part
-- cause: Fungal, Pest, Nutrient, Environmental, Healthy, or Uncertain
+- diseaseName: clear condition title in the requested language
+- isHealthy: boolean
+- affectedArea: affected plant part, in the requested language
+- cause: concise explanation of the likely cause in the requested language; say when uncertain
 - confidence: integer 0-100; do not overstate certainty
 - severity: Low, Medium, or High (Low if healthy)
-- recommendedAction: 1-2 practical sentences for the farmer
-- treatmentSteps: 3-5 specific field steps suitable for Ugandan tea farmers
+- recommendedAction: 1-2 natural, practical sentences in the requested language
+- treatmentSteps: 3-5 specific, safe field steps in the requested language, suitable for Ugandan tea farmers
 - followUpDays: integer days until re-inspection (7 High, 14 Medium, 21 Low)
-If the image is unclear or not a tea plant, state that reliable tea diagnosis cannot be made. Never invent symptoms.\`;
+If the image is unclear or not a tea plant, clearly say in the requested language that a reliable tea diagnosis cannot be made, set confidence low, and do not recommend a chemical treatment. Never invent symptoms, local terminology, pesticide names, or dosages. For chemical use, advise following the product label and local agricultural extension guidance.\`; 
 
     const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-neon'];
     let response: any = null;
@@ -115,6 +128,7 @@ If the image is unclear or not a tea plant, state that reliable tea diagnosis ca
 
     return res.status(200).json({
       diseaseName: String(result.diseaseName || 'Tea Leaf Observation').slice(0, 120),
+      isHealthy: result.isHealthy === true,
       affectedArea: String(result.affectedArea || 'Foliage').slice(0, 100),
       cause: String(result.cause || 'Uncertain').slice(0, 100),
       confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(100, Math.round(confidence))) : 75,
