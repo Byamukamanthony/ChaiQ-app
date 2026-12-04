@@ -34,25 +34,25 @@ export default async function handler(req: Req, res: Res) {
 
   try {
     const { text, language } = parsed.data;
-    const languageInstruction: Record<string, string> = {
-      English: 'Speak in clear, natural English.',
-      Luganda: 'Speak in natural Luganda (Ganda) as used in Uganda. Do not speak in English or Swahili.',
-      Runyankore: 'Speak in Runyankore as used in western Uganda, not Luganda. Preserve Runyankore wording and pronunciation. If a word is unfamiliar, pronounce it as written rather than switching languages.',
-      Swahili: 'Speak in natural East African Kiswahili.',
+    const languageStyle: Record<string, string> = {
+      English: 'Speak clearly and naturally in English.',
+      Luganda: 'Use natural Luganda (Ganda) pronunciation.',
+      Runyankore: 'Use Runyankore pronunciation from western Uganda where supported.',
+      Swahili: 'Use natural East African Kiswahili pronunciation.',
     };
 
-    // Gemini 3.8 TTS is served through the Interactions API, not generateContent.
-    // Its request schema uses generation_config.speech_config with a voice array.
+    // Gemini 3.8 TTS uses the Interactions API. TTS input is a verbatim transcript:
+    // language translation is handled by diagnosis localization before this endpoint.
     const interaction = await ai.interactions.create({
       model: 'gemini-3.8-flash-lite-tts',
       input: [{
         type: 'user_input',
         content: [{
           type: 'text',
-          text: `Read the following farmer guidance aloud. ${languageInstruction[language]} If the supplied text is in another language, translate it faithfully into ${language} before speaking. Keep the meaning, disease names, numbers, and safety instructions accurate. Use a calm, clear, reassuring voice and a moderate pace. Do not announce headings or add commentary.\n\nTEXT:\n${text}`,
+          text,
           annotations: [{
             type: 'speech_metadata',
-            style: 'calm, clear, reassuring, moderate pace',
+            style: `Calm, clear, reassuring voice at a moderate pace. ${languageStyle[language]}`,
           }],
         }],
       }],
