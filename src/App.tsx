@@ -63,7 +63,6 @@ import {
   doc,
   formatFriendlyFirestoreError,
   getDoc,
-  getRedirectResult,
   googleProvider,
   handleFirestoreError,
   limit,
@@ -73,7 +72,7 @@ import {
   orderBy,
   query,
   setDoc,
-  signInWithRedirect,
+  signInWithPopup,
   testConnection,
   Timestamp,
   updateDoc,
@@ -426,14 +425,6 @@ function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    getRedirectResult(auth).catch((err: any) => {
-      const message =
-        err?.code === 'auth/unauthorized-domain'
-          ? `Domain ${window.location.hostname} must be added under Firebase Console → Authentication → Settings → Authorized domains.`
-          : err?.message || 'Google sign-in could not be completed. Please try again.';
-      setError(`Sign-in redirect failed: ${message}`);
-    });
-
     let unsubProfile: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
@@ -937,23 +928,26 @@ function AuthProvider({ children }: { children: ReactNode }) {
     addToast('Offline Queue Cleared', 'Local queued field scans have been removed.', 'info');
   }, [profile?.uid, refreshQueueCount, addToast]);
 
-  // Use full-page redirect authentication by default. This avoids popup blockers
-  // on mobile browsers, privacy-focused browsers, and embedded webviews.
+  // Use the popup flow on the Vercel-hosted app. It avoids the cross-domain
+  // redirect persistence problem that can leave users in the local guest session.
   const signIn = async () => {
     setError(null);
     try {
-      await signInWithRedirect(auth, googleProvider);
+      await signInWithPopup(auth, googleProvider);
+      // onAuthStateChanged below loads the authenticated user's cloud profile.
     } catch (err: any) {
       const msg =
         err?.code === 'auth/unauthorized-domain'
           ? `Domain ${window.location.hostname} must be added under Firebase Console → Authentication → Settings → Authorized domains.`
+          : err?.code === 'auth/popup-closed-by-user'
+          ? 'Google sign-in was closed before it finished. Please try again.'
           : err?.message || 'Unable to sign in with Google. Please try again.';
       setError(msg);
       addToast('Google Sign-In Failed', msg, 'error');
     }
   };
 
-  // Keep the existing Profile action working; both sign-in actions now use redirect.
+  // Keep the existing Profile action working for all sign-in buttons.
   const signInRedirect = signIn;
 
   const signOut = async () => {
