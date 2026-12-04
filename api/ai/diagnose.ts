@@ -90,7 +90,7 @@ Return JSON with:
 - followUpDays: integer days until re-inspection (7 High, 14 Medium, 21 Low)
 If the image is unclear or not a tea plant, clearly say in the requested language that a reliable tea diagnosis cannot be made, set confidence low, and do not recommend a chemical treatment. Never invent symptoms, local terminology, pesticide names, or dosages. For chemical use, advise following the product label and local agricultural extension guidance. Before returning JSON, silently proofread every farmer-facing field for natural grammar, correct local-language usage, clarity, and consistency; rewrite any awkward or mixed-language phrasing. Do not expose this proofreading step.`; 
 
-    const models = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
+    const models = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
     let response: any = null;
     let lastError: any = null;
 
