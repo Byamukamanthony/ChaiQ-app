@@ -167,10 +167,13 @@ service cloud.firestore {
              isOptionalString(data, 'cause', 100) &&
              data.confidence is number && data.confidence >= 0 && data.confidence <= 100 &&
              data.severity in ['Low', 'Medium', 'High'] &&
+             isOptionalString(data, 'recommendedAction', 600) &&
              data.treatmentSteps is list && data.treatmentSteps.size() <= 12 &&
              (data.treatmentSteps.size() == 0 || data.treatmentSteps[0] is string) &&
              isOptionalString(data, 'notes', 1000) &&
              isOptionalString(data, 'imageDataUrl', 350000) &&
+             isOptionalString(data, 'imageUrl', 1000) &&
+             isOptionalString(data, 'storagePath', 300) &&
              data.status in ['Open', 'In Treatment', 'Follow-up Due', 'Resolved', 'Escalated'] &&
              isOptionalString(data, 'followUpDate', 40);
     }
@@ -246,7 +249,8 @@ service cloud.firestore {
              (!('currency' in data) || data.currency in ['UGX', 'USD', 'KSh']) &&
              data.category in ['Leaves', 'Equipment', 'Services', 'Inputs', 'Other'] &&
              data.status in ['Available', 'Sold'] &&
-             isOptionalString(data, 'imageUrl', 500);
+             isOptionalString(data, 'imageUrl', 1000) &&
+             isOptionalString(data, 'storagePath', 300);
     }
 
     function isValidAuditLog(data) {

@@ -27,6 +27,9 @@ import {
   doc,
   updateDoc,
   Timestamp,
+  handleFirestoreError,
+  formatFriendlyFirestoreError,
+  OperationType,
 } from '../../lib/firebase';
 import {
   CaseStatus,
@@ -63,8 +66,9 @@ interface OrganisationPortalProps {
 }
 
 export default function OrganisationPortal({ profile, organisations }: OrganisationPortalProps) {
+  const isSuperAdmin = profile.role === 'super_admin';
   const [selectedOrgId, setSelectedOrgId] = useState<string>(
-    profile.organisationId || organisations[0]?.id || ''
+    profile.organisationId || (isSuperAdmin ? organisations[0]?.id || '' : '')
   );
   const [activeTab, setActiveTab] = useState<OrgTab>('overview');
   const [loading, setLoading] = useState(true);
@@ -94,10 +98,12 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
   });
 
   useEffect(() => {
-    if (!selectedOrgId && organisations.length > 0) {
+    if (profile.organisationId && !selectedOrgId) {
+      setSelectedOrgId(profile.organisationId);
+    } else if (!selectedOrgId && isSuperAdmin && organisations.length > 0) {
       setSelectedOrgId(organisations[0].id);
     }
-  }, [organisations, selectedOrgId]);
+  }, [organisations, selectedOrgId, profile.organisationId, isSuperAdmin]);
 
   useEffect(() => {
     if (!selectedOrgId) {
@@ -116,8 +122,8 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
           setLoading(false);
         },
         (err) => {
-          console.warn('Org members listener:', err);
           setLoading(false);
+          handleFirestoreError(err, OperationType.LIST, 'users');
         }
       )
     );
@@ -126,7 +132,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
       onSnapshot(
         query(collection(db, 'farms'), where('organisationId', '==', selectedOrgId)),
         (snap) => setFarms(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Farm))),
-        (err) => console.warn('Org farms listener:', err)
+        (err) => handleFirestoreError(err, OperationType.LIST, 'farms')
       )
     );
 
@@ -148,7 +154,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
           setObservations(
             sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() } as CropObservation)))
           ),
-        (err) => console.warn('Org observations listener:', err)
+        (err) => handleFirestoreError(err, OperationType.LIST, 'observations')
       )
     );
 
@@ -163,7 +169,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
           setCases(
             sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() } as CropCase)))
           ),
-        (err) => console.warn('Org cases listener:', err)
+        (err) => handleFirestoreError(err, OperationType.LIST, 'cases')
       )
     );
 
@@ -178,7 +184,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
           setVisits(
             sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() } as FieldVisit)))
           ),
-        (err) => console.warn('Org visits listener:', err)
+        (err) => handleFirestoreError(err, OperationType.LIST, 'fieldVisits')
       )
     );
 
@@ -193,7 +199,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
           setFollowUps(
             sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() } as FollowUpRecord)))
           ),
-        (err) => console.warn('Org followups listener:', err)
+        (err) => handleFirestoreError(err, OperationType.LIST, 'followUps')
       )
     );
 
@@ -278,11 +284,20 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
     item: CropCase,
     updates: Partial<Pick<CropCase, 'status' | 'assignedOfficerId' | 'assignedOfficerName' | 'agronomicNotes'>>
   ) => {
+    const safeUpdates: Record<string, any> = { ...updates, updatedAt: Timestamp.now() };
+    if (typeof safeUpdates.assignedOfficerName === 'string') {
+      safeUpdates.assignedOfficerName = safeUpdates.assignedOfficerName.trim().slice(0, 100);
+    }
+    if (typeof safeUpdates.agronomicNotes === 'string') {
+      safeUpdates.agronomicNotes = safeUpdates.agronomicNotes.trim().slice(0, 1500);
+    }
     try {
-      await updateDoc(doc(db, 'cases', item.id), {
-        ...updates,
-        updatedAt: Timestamp.now(),
-      });
+      const casePath = `cases/${item.id}`;
+      try {
+        await updateDoc(doc(db, 'cases', item.id), safeUpdates);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, casePath);
+      }
       await logAuditEvent({
         action: 'UPDATE_CROP_CASE',
         entityType: 'case',
@@ -293,17 +308,28 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
       });
       setFeedback({ type: 'success', message: 'Case updated.' });
     } catch (err: any) {
-      console.error('Update case error:', err);
-      setFeedback({ type: 'error', message: err?.message || 'Unable to update crop-health case.' });
+      setFeedback({
+        type: 'error',
+        message: formatFriendlyFirestoreError(err, 'Unable to update crop-health case.'),
+      });
     }
   };
 
   const handleToggleOfficerRole = async (member: UserProfile, targetRole: 'farmer' | 'field_officer') => {
+    if (member.uid === profile.uid) {
+      setFeedback({ type: 'error', message: 'You cannot modify your own role here.' });
+      return;
+    }
     try {
-      await updateDoc(doc(db, 'users', member.uid), {
-        role: targetRole,
-        updatedAt: Timestamp.now(),
-      });
+      const memberPath = `users/${member.uid}`;
+      try {
+        await updateDoc(doc(db, 'users', member.uid), {
+          role: targetRole,
+          updatedAt: Timestamp.now(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, memberPath);
+      }
       await logAuditEvent({
         action: 'CHANGE_ORG_MEMBER_ROLE',
         entityType: 'user',
@@ -317,8 +343,10 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
         message: `${member.displayName || 'Member'} is now ${(targetRole || 'farmer').replace(/_/g, ' ')}.`,
       });
     } catch (err: any) {
-      console.error('Toggle officer role error:', err);
-      setFeedback({ type: 'error', message: err?.message || 'Unable to update member role.' });
+      setFeedback({
+        type: 'error',
+        message: formatFriendlyFirestoreError(err, 'Unable to update member role.'),
+      });
     }
   };
 
@@ -330,20 +358,24 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
       const farmer = members.find((m) => m.uid === parsed.farmerId);
       const farm = farms.find((f) => f.id === parsed.farmId);
 
-      await addDoc(collection(db, 'fieldVisits'), {
-        organisationId: selectedOrgId,
-        officerId: profile.uid,
-        officerName: profile.displayName,
-        farmerId: parsed.farmerId,
-        farmerName: farmer?.displayName || 'Farmer',
-        farmId: parsed.farmId,
-        farmName: farm?.name || 'Farm',
-        visitDate: parsed.visitDate,
-        findings: parsed.findings,
-        recommendations: parsed.recommendations,
-        followUpRequired: parsed.followUpRequired,
-        createdAt: Timestamp.now(),
-      });
+      try {
+        await addDoc(collection(db, 'fieldVisits'), {
+          organisationId: selectedOrgId,
+          officerId: profile.uid,
+          officerName: (profile.displayName || 'Officer').trim().slice(0, 100) || 'Officer',
+          farmerId: parsed.farmerId,
+          farmerName: (farmer?.displayName || 'Farmer').trim().slice(0, 100) || 'Farmer',
+          farmId: parsed.farmId,
+          farmName: (farm?.name || 'Farm').trim().slice(0, 120) || 'Farm',
+          visitDate: parsed.visitDate,
+          findings: parsed.findings,
+          recommendations: parsed.recommendations,
+          followUpRequired: parsed.followUpRequired,
+          createdAt: Timestamp.now(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, 'fieldVisits');
+      }
 
       await logAuditEvent({
         action: 'LOG_FIELD_VISIT',
@@ -367,22 +399,32 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
       if (err instanceof z.ZodError) {
         setFeedback({ type: 'error', message: err.issues[0].message });
       } else {
-        setFeedback({ type: 'error', message: err?.message || 'Unable to log visit.' });
+        setFeedback({
+          type: 'error',
+          message: formatFriendlyFirestoreError(err, 'Unable to log visit.'),
+        });
       }
     }
   };
 
   const handleUpdateFollowUp = async (item: FollowUpRecord, outcome: FollowUpOutcome) => {
     try {
-      await updateDoc(doc(db, 'followUps', item.id), {
-        outcome,
-        updatedBy: profile.uid,
-        updatedAt: Timestamp.now(),
-      });
+      const followUpPath = `followUps/${item.id}`;
+      try {
+        await updateDoc(doc(db, 'followUps', item.id), {
+          outcome,
+          updatedBy: profile.uid,
+          updatedAt: Timestamp.now(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, followUpPath);
+      }
       setFeedback({ type: 'success', message: `Follow-up marked as ${outcome}.` });
     } catch (err: any) {
-      console.error('Follow-up update error:', err);
-      setFeedback({ type: 'error', message: err?.message || 'Unable to update follow-up status.' });
+      setFeedback({
+        type: 'error',
+        message: formatFriendlyFirestoreError(err, 'Unable to update follow-up status.'),
+      });
     }
   };
 
@@ -482,6 +524,20 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {isSuperAdmin && organisations.length > 1 && (
+            <select
+              aria-label="Switch organisation"
+              value={selectedOrgId}
+              onChange={(e) => setSelectedOrgId(e.target.value)}
+              className="min-h-[38px] bg-surface border border-border rounded-xl px-3 text-xs font-semibold text-text-primary"
+            >
+              {organisations.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.name} ({org.district})
+                </option>
+              ))}
+            </select>
+          )}
           <Button size="sm" onClick={() => setShowVisitModal(true)}>
             <Plus size={16} />
             <span>Log Field Visit</span>
@@ -501,7 +557,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
               onClick={() => setActiveTab(t.id)}
               className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 active
-                  ? 'bg-primary text-white border-primary'
+                  ? 'bg-[#111312] text-white border-[#111312] dark:bg-lime dark:text-[#111312] dark:border-lime'
                   : 'bg-surface text-text-secondary border-border hover:bg-surface-muted'
               }`}
             >
@@ -900,8 +956,10 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
                         <Badge variant={memberRole === 'farmer' ? 'neutral' : 'success'}>
                           {memberRole.replace(/_/g, ' ')}
                         </Badge>
-                        {profile.role === 'org_admin' &&
-                          memberRole !== 'org_admin' && (
+                        {(profile.role === 'org_admin' || isSuperAdmin) &&
+                          m.uid !== profile.uid &&
+                          memberRole !== 'org_admin' &&
+                          memberRole !== 'super_admin' && (
                             <Button
                               size="sm"
                               variant="outline"

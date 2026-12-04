@@ -1,8 +1,17 @@
-import { Farm, FarmPlot } from '../types/agritech';
+import {
+  CropObservation,
+  Farm,
+  FarmPlot,
+  FollowUpOutcome,
+  FollowUpRecord,
+  ObservationStatus,
+} from '../types/agritech';
 
 const FARMS_KEY = 'chaiq.local.farms';
 const PLOTS_KEY = 'chaiq.local.plots';
 const READINGS_KEY = 'chaiq.local.environmentalReadings';
+const OBSERVATIONS_KEY = 'chaiq.local.observations';
+const FOLLOWUPS_KEY = 'chaiq.local.followUps';
 const EVENT_NAME = 'chaiq-local-farms-updated';
 
 const notify = () => window.dispatchEvent(new CustomEvent(EVENT_NAME));
@@ -82,6 +91,85 @@ export function getLocalEnvironmentalReadings(farmId: string) {
   } catch {
     return [];
   }
+}
+
+export function getLocalObservations(): CropObservation[] {
+  try {
+    const raw = localStorage.getItem(OBSERVATIONS_KEY);
+    return raw ? (JSON.parse(raw) as CropObservation[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalObservation(obs: CropObservation): void {
+  const list = getLocalObservations();
+  const idx = list.findIndex((item) => item.id === obs.id);
+  if (idx >= 0) list[idx] = obs;
+  else list.unshift(obs);
+  // Keep latest 30 local scans with compact image budget to avoid localStorage quota overflow
+  const trimmed = list.slice(0, 30);
+  try {
+    localStorage.setItem(OBSERVATIONS_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Strip oldest thumbnails if quota is tight
+    const compact = trimmed.map((item, i) =>
+      i > 4 ? { ...item, imageDataUrl: undefined } : item
+    );
+    try {
+      localStorage.setItem(OBSERVATIONS_KEY, JSON.stringify(compact));
+    } catch {
+      // Ignore if browser storage is full
+    }
+  }
+  notify();
+}
+
+export function getLocalFollowUps(): FollowUpRecord[] {
+  try {
+    const raw = localStorage.getItem(FOLLOWUPS_KEY);
+    return raw ? (JSON.parse(raw) as FollowUpRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalFollowUp(followUp: FollowUpRecord): void {
+  const list = getLocalFollowUps();
+  const idx = list.findIndex((item) => item.id === followUp.id);
+  if (idx >= 0) list[idx] = followUp;
+  else list.unshift(followUp);
+  localStorage.setItem(FOLLOWUPS_KEY, JSON.stringify(list.slice(0, 40)));
+  notify();
+}
+
+export function updateLocalFollowUpOutcome(
+  followUpId: string,
+  observationId: string,
+  outcome: FollowUpOutcome
+): void {
+  const followUps = getLocalFollowUps();
+  const idx = followUps.findIndex((item) => item.id === followUpId);
+  if (idx >= 0) {
+    followUps[idx] = {
+      ...followUps[idx],
+      outcome,
+      updatedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(FOLLOWUPS_KEY, JSON.stringify(followUps));
+  }
+  if (outcome === 'Resolved' || outcome === 'Escalated') {
+    const observations = getLocalObservations();
+    const obsIdx = observations.findIndex((o) => o.id === observationId);
+    if (obsIdx >= 0) {
+      observations[obsIdx] = {
+        ...observations[obsIdx],
+        status: outcome as ObservationStatus,
+      };
+      localStorage.setItem(OBSERVATIONS_KEY, JSON.stringify(observations));
+    }
+  }
+  notify();
 }
 
 export function localFarmEventName(): string {

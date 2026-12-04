@@ -27,6 +27,9 @@ import {
   onSnapshot,
   orderBy,
   query,
+  handleFirestoreError,
+  formatFriendlyFirestoreError,
+  OperationType,
 } from '../../lib/firebase';
 import { Farm, FarmPlot, Organisation, UserProfile, WeatherData } from '../../types/agritech';
 import {
@@ -130,7 +133,7 @@ export default function FarmerFarmsView({
   const [profileForm, setProfileForm] = useState({
     displayName: profile.displayName || '',
     phone: profile.phone || '',
-    district: profile.district || 'Kabarole',
+    district: profile.district || 'Kampala',
     subCounty: profile.subCounty || '',
     preferredLanguage: profile.preferredLanguage || 'English',
     organisationId: profile.organisationId || '',
@@ -140,7 +143,7 @@ export default function FarmerFarmsView({
     setProfileForm({
       displayName: profile.displayName || '',
       phone: profile.phone || '',
-      district: profile.district || 'Kabarole',
+      district: profile.district || 'Kampala',
       subCounty: profile.subCounty || '',
       preferredLanguage: profile.preferredLanguage || 'English',
       organisationId: profile.organisationId || '',
@@ -157,7 +160,7 @@ export default function FarmerFarmsView({
 
   const [farmForm, setFarmForm] = useState({
     name: '',
-    district: profile.district || 'Kabarole',
+    district: profile.district || 'Kampala',
     subCounty: profile.subCounty || '',
     parish: '',
     acreage: '',
@@ -206,8 +209,9 @@ export default function FarmerFarmsView({
       setEnvironmentHistory(getLocalEnvironmentalReadings(soilModalFarm.id).slice(0, 8));
       return;
     }
+    const readingsPath = `farms/${soilModalFarm.id}/environmentalReadings`;
     const readingsQuery = query(
-      collection(db, `farms/${soilModalFarm.id}/environmentalReadings`),
+      collection(db, readingsPath),
       orderBy('createdAt', 'desc'),
       limit(8)
     );
@@ -215,11 +219,11 @@ export default function FarmerFarmsView({
       readingsQuery,
       (snapshot) => setEnvironmentHistory(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as any))),
       (error) => {
-        console.warn('Environmental reading history listener error:', error);
         setEnvironmentHistory([]);
+        handleFirestoreError(error, OperationType.LIST, readingsPath);
       }
     );
-  }, [soilModalFarm?.id]);
+  }, [soilModalFarm?.id, profile.uid]);
 
   useEffect(() => {
     if (!autoOpenSoil) return;
@@ -236,7 +240,7 @@ export default function FarmerFarmsView({
     setEditingFarm(null);
     setFarmForm({
       name: '',
-      district: profile.district || 'Kabarole',
+      district: profile.district || 'Kampala',
       subCounty: profile.subCounty || '',
       parish: '',
       acreage: '',
@@ -249,7 +253,7 @@ export default function FarmerFarmsView({
     setEditingFarm(farm);
     setFarmForm({
       name: farm.name,
-      district: farm.district || profile.district || 'Kabarole',
+      district: farm.district || profile.district || 'Kampala',
       subCounty: farm.subCounty || '',
       parish: farm.parish || '',
       acreage: String(farm.acreage ?? ''),
@@ -326,27 +330,32 @@ export default function FarmerFarmsView({
         return;
       }
 
+      const profilePath = `users/${profile.uid}`;
       const profileRef = doc(db, 'users', profile.uid);
       try {
         await updateDoc(profileRef, updates);
       } catch (writeErr: any) {
         if (writeErr?.code === 'not-found') {
-          await setDoc(profileRef, {
-            ...profile,
-            ...updates,
-            organisationId: '',
-            organisationName: '',
-            createdAt: profile.createdAt || Timestamp.now(),
-          });
-          if (safeRole === 'farmer' && targetOrgId) {
-            await updateDoc(profileRef, {
-              organisationId: targetOrgId,
-              organisationName: selectedOrg?.name || '',
-              updatedAt: Timestamp.now(),
+          try {
+            await setDoc(profileRef, {
+              ...profile,
+              ...updates,
+              organisationId: '',
+              organisationName: '',
+              createdAt: profile.createdAt || Timestamp.now(),
             });
+            if (safeRole === 'farmer' && targetOrgId) {
+              await updateDoc(profileRef, {
+                organisationId: targetOrgId,
+                organisationName: selectedOrg?.name || '',
+                updatedAt: Timestamp.now(),
+              });
+            }
+          } catch (createErr) {
+            handleFirestoreError(createErr, OperationType.WRITE, profilePath);
           }
         } else {
-          throw writeErr;
+          handleFirestoreError(writeErr, OperationType.UPDATE, profilePath);
         }
       }
       try {
@@ -371,7 +380,7 @@ export default function FarmerFarmsView({
       } else {
         setFeedback({
           type: 'error',
-          message: err?.message || 'Unable to save profile updates. Please check connection and try again.',
+          message: formatFriendlyFirestoreError(err, 'Unable to save profile updates. Please check connection and try again.'),
         });
       }
     } finally {
@@ -413,15 +422,21 @@ export default function FarmerFarmsView({
         if (profile.uid === 'guest-local') {
           saveLocalFarm({ ...editingFarm, ...updates } as Farm);
         } else {
-          await updateDoc(doc(db, 'farms', editingFarm.id), updates);
+          const farmPath = `farms/${editingFarm.id}`;
+          try {
+            await updateDoc(doc(db, 'farms', editingFarm.id), updates);
+          } catch (writeErr) {
+            handleFirestoreError(writeErr, OperationType.UPDATE, farmPath);
+          }
         }
         setShowFarmModal(false);
         setEditingFarm(null);
         setFeedback({ type: 'success', message: `Farm "${parsed.name}" updated.` });
       } else {
+        const safeFarmerName = (profile.displayName || 'Tea Farmer').trim().slice(0, 100) || 'Tea Farmer';
         const payload: Record<string, any> = {
           farmerId: profile.uid,
-          farmerName: profile.displayName || 'Tea Farmer',
+          farmerName: safeFarmerName,
           name: parsed.name,
           district: parsed.district,
           acreage: parsed.acreage,
@@ -436,7 +451,11 @@ export default function FarmerFarmsView({
         if (profile.uid === 'guest-local') {
           saveLocalFarm({ ...payload, id: `local-${Date.now()}` } as Farm);
         } else {
-          await addDoc(collection(db, 'farms'), payload);
+          try {
+            await addDoc(collection(db, 'farms'), payload);
+          } catch (createErr) {
+            handleFirestoreError(createErr, OperationType.CREATE, 'farms');
+          }
         }
         setShowFarmModal(false);
         setFeedback({ type: 'success', message: `Farm "${parsed.name}" registered.` });
@@ -445,7 +464,10 @@ export default function FarmerFarmsView({
       if (err instanceof z.ZodError) {
         setFeedback({ type: 'error', message: err.issues[0].message });
       } else {
-        setFeedback({ type: 'error', message: err?.message || 'Unable to save farm record.' });
+        setFeedback({
+          type: 'error',
+          message: formatFriendlyFirestoreError(err, 'Unable to save farm record.'),
+        });
       }
     } finally {
       setSubmitting(false);
@@ -461,14 +483,26 @@ export default function FarmerFarmsView({
       } else {
         const childPlots = plotsByFarm[farm.id] || [];
         for (const plot of childPlots) {
-          await deleteDoc(doc(db, `farms/${farm.id}/plots`, plot.id));
+          const plotPath = `farms/${farm.id}/plots/${plot.id}`;
+          try {
+            await deleteDoc(doc(db, `farms/${farm.id}/plots`, plot.id));
+          } catch (delPlotErr) {
+            handleFirestoreError(delPlotErr, OperationType.DELETE, plotPath);
+          }
         }
-        await deleteDoc(doc(db, 'farms', farm.id));
+        try {
+          await deleteDoc(doc(db, 'farms', farm.id));
+        } catch (delFarmErr) {
+          handleFirestoreError(delFarmErr, OperationType.DELETE, `farms/${farm.id}`);
+        }
       }
       setConfirmDeleteFarmId(null);
       setFeedback({ type: 'success', message: `Farm "${farm.name}" deleted.` });
     } catch (err: any) {
-      setFeedback({ type: 'error', message: err?.message || 'Unable to delete farm.' });
+      setFeedback({
+        type: 'error',
+        message: formatFriendlyFirestoreError(err, 'Unable to delete farm.'),
+      });
     } finally {
       setSubmitting(false);
     }
@@ -499,24 +533,32 @@ export default function FarmerFarmsView({
         setEnvironmentHistory(getLocalEnvironmentalReadings(soilModalFarm.id).slice(0, 8));
       } else {
         const recordedAt = Timestamp.now();
-        // Save the latest farm values first so a history-rule issue cannot block the dashboard.
-        await updateDoc(doc(db, 'farms', soilModalFarm.id), {
-          ...readingValues,
-          updatedAt: recordedAt,
-        });
+        const farmPath = `farms/${soilModalFarm.id}`;
         try {
-          await addDoc(collection(db, `farms/${soilModalFarm.id}/environmentalReadings`), {
+          await updateDoc(doc(db, 'farms', soilModalFarm.id), {
+            ...readingValues,
+            updatedAt: recordedAt,
+          });
+        } catch (updateErr) {
+          handleFirestoreError(updateErr, OperationType.UPDATE, farmPath);
+        }
+        const readingsPath = `farms/${soilModalFarm.id}/environmentalReadings`;
+        try {
+          const safeFarmerName =
+            (soilModalFarm.farmerName || profile.displayName || 'Tea Farmer').trim().slice(0, 100) ||
+            'Tea Farmer';
+          await addDoc(collection(db, readingsPath), {
             ...readingValues,
             farmId: soilModalFarm.id,
             farmerId: soilModalFarm.farmerId,
-            farmerName: soilModalFarm.farmerName || profile.displayName || 'Tea Farmer',
+            farmerName: safeFarmerName,
             ...(soilModalFarm.organisationId ? { organisationId: soilModalFarm.organisationId } : {}),
             recordedBy: profile.uid,
             source: 'manual',
             createdAt: recordedAt,
           });
         } catch (historyError) {
-          console.warn('Latest readings saved, but history could not be recorded:', historyError);
+          handleFirestoreError(historyError, OperationType.CREATE, readingsPath);
         }
       }
 
@@ -526,7 +568,10 @@ export default function FarmerFarmsView({
       if (err instanceof z.ZodError) {
         setFeedback({ type: 'error', message: err.issues[0].message });
       } else {
-        setFeedback({ type: 'error', message: err?.message || 'Unable to update soil readings.' });
+        setFeedback({
+          type: 'error',
+          message: formatFriendlyFirestoreError(err, 'Unable to update soil readings.'),
+        });
       }
     } finally {
       setSubmitting(false);
@@ -567,7 +612,12 @@ export default function FarmerFarmsView({
         if (profile.uid === 'guest-local') {
           saveLocalPlot(plotModalFarmId, { ...editingPlot, ...plotUpdates } as FarmPlot);
         } else {
-          await updateDoc(doc(db, `farms/${plotModalFarmId}/plots`, editingPlot.id), plotUpdates);
+          const plotPath = `farms/${plotModalFarmId}/plots/${editingPlot.id}`;
+          try {
+            await updateDoc(doc(db, `farms/${plotModalFarmId}/plots`, editingPlot.id), plotUpdates);
+          } catch (updateErr) {
+            handleFirestoreError(updateErr, OperationType.UPDATE, plotPath);
+          }
         }
         setPlotModalFarmId(null);
         setEditingPlot(null);
@@ -593,7 +643,12 @@ export default function FarmerFarmsView({
         if (profile.uid === 'guest-local') {
           saveLocalPlot(plotModalFarmId, { ...payload, id: `local-plot-${Date.now()}` } as FarmPlot);
         } else {
-          await addDoc(collection(db, `farms/${plotModalFarmId}/plots`), payload);
+          const plotsPath = `farms/${plotModalFarmId}/plots`;
+          try {
+            await addDoc(collection(db, plotsPath), payload);
+          } catch (createErr) {
+            handleFirestoreError(createErr, OperationType.CREATE, plotsPath);
+          }
         }
         setPlotModalFarmId(null);
         setFeedback({ type: 'success', message: `Tea block "${parsed.name}" added.` });
@@ -602,7 +657,10 @@ export default function FarmerFarmsView({
       if (err instanceof z.ZodError) {
         setFeedback({ type: 'error', message: err.issues[0].message });
       } else {
-        setFeedback({ type: 'error', message: err?.message || 'Unable to save tea plot.' });
+        setFeedback({
+          type: 'error',
+          message: formatFriendlyFirestoreError(err, 'Unable to save tea plot.'),
+        });
       }
     } finally {
       setSubmitting(false);
@@ -616,12 +674,20 @@ export default function FarmerFarmsView({
       if (profile.uid === 'guest-local') {
         deleteLocalPlot(farmId, plot.id);
       } else {
-        await deleteDoc(doc(db, `farms/${farmId}/plots`, plot.id));
+        const plotPath = `farms/${farmId}/plots/${plot.id}`;
+        try {
+          await deleteDoc(doc(db, `farms/${farmId}/plots`, plot.id));
+        } catch (delErr) {
+          handleFirestoreError(delErr, OperationType.DELETE, plotPath);
+        }
       }
       setConfirmDeletePlotId(null);
       setFeedback({ type: 'success', message: `Plot "${plot.name}" removed.` });
     } catch (err: any) {
-      setFeedback({ type: 'error', message: err?.message || 'Unable to delete plot.' });
+      setFeedback({
+        type: 'error',
+        message: formatFriendlyFirestoreError(err, 'Unable to delete plot.'),
+      });
     } finally {
       setSubmitting(false);
     }

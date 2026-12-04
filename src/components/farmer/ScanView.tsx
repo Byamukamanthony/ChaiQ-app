@@ -57,12 +57,15 @@ export default function ScanView({
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraRetryNonce, setCameraRetryNonce] = useState(0);
+  const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(
-    initialObservation?.imageDataUrl || null
+    initialObservation?.imageUrl || initialObservation?.imageDataUrl || null
   );
+  const [lastFile, setLastFile] = useState<File | null>(null);
 
   const [selectedFarmId, setSelectedFarmId] = useState<string>(
     initialFarmId || farms[0]?.id || ''
@@ -107,6 +110,9 @@ export default function ScanView({
         streamRef.current = null;
       }
       setCameraActive(false);
+      setCameraReady(false);
+      setTorchSupported(false);
+      setTorchOn(false);
       return;
     }
 
@@ -114,12 +120,12 @@ export default function ScanView({
 
     const startCamera = async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraError('Live camera preview is unavailable in this browser. Use Upload Photo below.');
+        setCameraError('Live camera preview is unavailable in this browser. Use Upload Gallery below.');
         return;
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
           audio: false,
         });
         if (cancelled) {
@@ -127,9 +133,10 @@ export default function ScanView({
           return;
         }
         streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
+        const track = stream.getVideoTracks()[0];
+        const caps = track?.getCapabilities?.() as { torch?: boolean } | undefined;
+        setTorchSupported(Boolean(caps?.torch));
+        setCameraReady(false);
         setCameraActive(true);
         setCameraError(null);
       } catch {
@@ -145,12 +152,36 @@ export default function ScanView({
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
+      setCameraActive(false);
+      setCameraReady(false);
     };
   }, [needsLiveCamera, cameraRetryNonce]);
 
+  // Attach active MediaStream once the <video> element mounts into the DOM
+  useEffect(() => {
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!cameraActive || previewDataUrl || !video || !stream) return;
+
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+    }
+    const handleCanPlay = () => {
+      if (video.videoWidth > 0) setCameraReady(true);
+    };
+    video.addEventListener('loadedmetadata', handleCanPlay);
+    video.addEventListener('canplay', handleCanPlay);
+    video.play().then(handleCanPlay).catch(() => {});
+
+    return () => {
+      video.removeEventListener('loadedmetadata', handleCanPlay);
+      video.removeEventListener('canplay', handleCanPlay);
+    };
+  }, [cameraActive, previewDataUrl]);
+
   const toggleTorch = async () => {
     const track = streamRef.current?.getVideoTracks()[0];
-    if (!track) return;
+    if (!track || !torchSupported) return;
     try {
       const capabilities = track.getCapabilities?.() as any;
       if (capabilities?.torch) {
@@ -159,11 +190,12 @@ export default function ScanView({
         setTorchOn(next);
       }
     } catch {
-      // Torch not supported
+      // Torch not supported on current device lens
     }
   };
 
   const processFile = async (file: File) => {
+    setLastFile(file);
     setError(null);
     setQueuedNotice(null);
     setIsAnalyzing(true);
@@ -205,10 +237,13 @@ export default function ScanView({
 
   const handleCaptureFromCamera = async () => {
     const video = videoRef.current;
-    if (!video || !cameraActive) return;
+    if (!video || !cameraActive || video.readyState < 2 || video.videoWidth === 0) {
+      setError('Camera is still initializing. Wait a moment or choose Upload Gallery.');
+      return;
+    }
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 800;
-    canvas.height = video.videoHeight || 800;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -269,6 +304,7 @@ export default function ScanView({
     setIsSpeaking(false);
     setResult(null);
     setPreviewDataUrl(null);
+    setLastFile(null);
     setError(null);
     setQueuedNotice(null);
     setShowFullPlan(false);
@@ -277,7 +313,7 @@ export default function ScanView({
 
   return (
     <div className="fixed inset-0 z-50 bg-[#141A15] flex flex-col overflow-hidden font-sans">
-      {/* Camera / Leaf Preview Area (Top Half matching Screen 3) */}
+      {/* Camera / Leaf Preview Area (Top Half) */}
       <div className="relative flex-1 min-h-[42vh] flex items-center justify-center overflow-hidden bg-[#1D281F]">
         {previewDataUrl ? (
           <img
@@ -337,16 +373,20 @@ export default function ScanView({
             </span>
           )}
 
-          <button
-            type="button"
-            aria-label="Toggle flash"
-            onClick={toggleTorch}
-            className={`w-11 h-11 rounded-full flex items-center justify-center border border-white/20 cursor-pointer ${
-              torchOn ? 'bg-amber-500 text-white' : 'bg-black/50 text-white hover:bg-black/70'
-            }`}
-          >
-            <Zap size={18} />
-          </button>
+          {torchSupported ? (
+            <button
+              type="button"
+              aria-label="Toggle flash"
+              onClick={toggleTorch}
+              className={`w-11 h-11 rounded-full flex items-center justify-center border border-white/20 cursor-pointer ${
+                torchOn ? 'bg-amber-500 text-white' : 'bg-black/50 text-white hover:bg-black/70'
+              }`}
+            >
+              <Zap size={18} />
+            </button>
+          ) : (
+            <div className="w-11 h-11" aria-hidden="true" />
+          )}
         </div>
 
         {/* Scan Reticle */}
@@ -381,14 +421,25 @@ export default function ScanView({
         </div>
       </div>
 
-      {/* Bottom Sheet (Theme-aware surface in Light and Dark mode) */}
+      {/* Bottom Sheet */}
       <div className="bg-surface text-text-primary rounded-t-3xl border-t border-border max-h-[58vh] overflow-y-auto px-5 pt-3 pb-6 space-y-4">
         <div className="w-10 h-1 rounded-full bg-border mx-auto" />
 
         {error && (
-          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 dark:bg-rose-950/50 dark:border-rose-800/70 dark:text-rose-200 text-xs font-semibold flex items-center gap-2">
-            <AlertCircle size={16} className="shrink-0" />
-            <span>{error}</span>
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 dark:bg-rose-950/50 dark:border-rose-800/70 dark:text-rose-200 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle size={16} className="shrink-0" />
+              <span>{error}</span>
+            </div>
+            {lastFile && !isAnalyzing && (
+              <button
+                type="button"
+                onClick={() => processFile(lastFile)}
+                className="px-3 py-1.5 rounded-full bg-[#111312] text-white dark:bg-lime dark:text-[#111312] text-xs font-bold cursor-pointer shrink-0"
+              >
+                Retry Scan
+              </button>
+            )}
           </div>
         )}
 
@@ -467,14 +518,17 @@ export default function ScanView({
               {cameraActive ? (
                 <Button
                   size="lg"
-                  disabled={isAnalyzing}
+                  variant="lime"
+                  disabled={isAnalyzing || !cameraReady}
                   onClick={handleCaptureFromCamera}
                 >
                   <Camera size={18} />
-                  <span>{isAnalyzing ? 'Analyzing...' : 'Capture Leaf'}</span>
+                  <span>
+                    {isAnalyzing ? 'Analyzing...' : !cameraReady ? 'Starting Camera...' : 'Capture Leaf'}
+                  </span>
                 </Button>
               ) : (
-                <label className="min-h-[48px] px-4 py-2.5 rounded-xl bg-primary text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer hover:bg-primary-dark">
+                <label className="min-h-[50px] px-4 py-2.5 rounded-full bg-lime text-[#111312] hover:bg-lime-hover text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors">
                   <Camera size={18} />
                   <span>{isAnalyzing ? 'Analyzing...' : 'Take Photo'}</span>
                   <input
@@ -488,7 +542,7 @@ export default function ScanView({
                 </label>
               )}
 
-              <label className="min-h-[48px] px-4 py-2.5 rounded-xl border border-border bg-surface text-text-primary text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer hover:bg-surface-muted">
+              <label className="min-h-[50px] px-4 py-2.5 rounded-full border border-border bg-surface text-text-primary text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer hover:bg-surface-muted transition-colors">
                 <Upload size={18} />
                 <span>Upload Gallery</span>
                 <input
@@ -600,7 +654,11 @@ export default function ScanView({
             {savedBanner && (
               <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                 <Languages size={13} />
-                <span>Saved to farm records. Follow-up check scheduled for {result.followUpDate}.</span>
+                <span>
+                  {profile.uid === 'guest-local'
+                    ? `Saved locally in browser bucket. Follow-up due ${result.followUpDate} (Sign in with Google in Profile to sync across devices).`
+                    : `Saved to your Cloud Bucket & farm records. Follow-up check scheduled for ${result.followUpDate}.`}
+                </span>
               </p>
             )}
 

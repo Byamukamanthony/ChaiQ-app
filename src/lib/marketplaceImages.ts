@@ -34,10 +34,28 @@ export function inferMarketplaceImage(
   if (text.includes('plucker') || text.includes('harvester') || text.includes('machine')) {
     return teaPluckerMachineImg;
   }
-  if (text.includes('spray') || text.includes('fungicide') || text.includes('copper') || text.includes('herbicide') || text.includes('pesticide')) {
+  if (
+    text.includes('spray') ||
+    text.includes('fungicide') ||
+    text.includes('copper') ||
+    text.includes('herbicide') ||
+    text.includes('pesticide') ||
+    text.includes('mask')
+  ) {
     return knapsackSprayerImg;
   }
-  if (text.includes('prune') || text.includes('pruning') || text.includes('shear') || text.includes('knife') || text.includes('secateur')) {
+  if (
+    text.includes('prune') ||
+    text.includes('pruning') ||
+    text.includes('shear') ||
+    text.includes('knife') ||
+    text.includes('secateur') ||
+    text.includes('saw') ||
+    text.includes('sickle') ||
+    text.includes('panga') ||
+    text.includes('fork') ||
+    text.includes('hoe')
+  ) {
     return teaPruningShearsImg;
   }
   if (text.includes('basket') || text.includes('tarp') || text.includes('bag') || text.includes('scale')) {
@@ -51,7 +69,10 @@ export function inferMarketplaceImage(
     text.includes('fertil') ||
     text.includes('foliar') ||
     text.includes('booster') ||
-    category === 'Inputs'
+    text.includes('compost') ||
+    text.includes('lime') ||
+    text.includes('sulphate') ||
+    text.includes('sulfate')
   ) {
     return teaNpkFertilizerImg;
   }
@@ -59,7 +80,7 @@ export function inferMarketplaceImage(
     return ugandaTeaLeavesImg;
   }
   if (category === 'Equipment') {
-    return knapsackSprayerImg;
+    return teaPruningShearsImg;
   }
   return ugandaTeaLeavesImg;
 }

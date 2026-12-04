@@ -1,4 +1,4 @@
-export type UserRole = 'farmer' | 'field_officer' | 'org_admin';
+export type UserRole = 'farmer' | 'field_officer' | 'org_admin' | 'super_admin';
 export type SupportedLanguage = 'English' | 'Luganda' | 'Runyankore' | 'Swahili';
 export type SeverityLevel = 'Low' | 'Medium' | 'High';
 export type ObservationStatus = 'Open' | 'In Treatment' | 'Follow-up Due' | 'Resolved' | 'Escalated';
@@ -94,6 +94,8 @@ export interface CropObservation {
   treatmentSteps: string[];
   notes?: string;
   imageDataUrl?: string;
+  imageUrl?: string;
+  storagePath?: string;
   status: ObservationStatus;
   followUpDate?: string;
   createdAt: any;

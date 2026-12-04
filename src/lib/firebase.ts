@@ -26,14 +26,25 @@ import {
   Timestamp,
   addDoc,
   serverTimestamp,
+  deleteField,
   getDocFromServer,
 } from 'firebase/firestore';
+import {
+  getStorage,
+  ref,
+  uploadString,
+  uploadBytes,
+  getDownloadURL,
+  deleteObject,
+} from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -87,6 +98,23 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function formatFriendlyFirestoreError(error: unknown, fallbackMessage: string): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  if (!raw) return fallbackMessage;
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+      if (parsed.error?.toLowerCase().includes('permission') || parsed.error?.toLowerCase().includes('insufficient')) {
+        return 'Permission denied for this record. Confirm you are signed in with the right Google account.';
+      }
+      return fallbackMessage;
+    } catch {
+      return fallbackMessage;
+    }
+  }
+  return raw;
+}
+
 export async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
@@ -118,5 +146,11 @@ export {
   Timestamp,
   addDoc,
   serverTimestamp,
+  deleteField,
+  ref,
+  uploadString,
+  uploadBytes,
+  getDownloadURL,
+  deleteObject,
 };
 export type { User };

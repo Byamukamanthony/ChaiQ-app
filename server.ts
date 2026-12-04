@@ -62,6 +62,96 @@ const requireAuth = async (req: AuthRequest, res: Response, next: NextFunction) 
   }
 };
 
+const optionalAuth = async (req: AuthRequest, _res: Response, next: NextFunction) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.split('Bearer ')[1];
+    try {
+      req.user = await adminAuth.verifyIdToken(token);
+    } catch {
+      // Guest / expired token falls back to rate-limited unauthenticated path
+    }
+  }
+  return next();
+};
+
+const rateLimitStore = new Map<string, number[]>();
+function rateLimit(bucket: string, maxRequests: number, windowMs: number) {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || 'unknown';
+    const key = `${bucket}:${req.user?.uid || clientIp}`;
+    const now = Date.now();
+    const recent = (rateLimitStore.get(key) || []).filter((ts) => now - ts < windowMs);
+    if (recent.length >= maxRequests) {
+      return res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
+    }
+    recent.push(now);
+    rateLimitStore.set(key, recent);
+    if (rateLimitStore.size > 2000) {
+      const oldestKey = rateLimitStore.keys().next().value;
+      if (oldestKey) rateLimitStore.delete(oldestKey);
+    }
+    return next();
+  };
+}
+
+function isSafePublicHttpsUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+      return false;
+    }
+    // Reject literal IPv4/IPv6 private, loopback, and metadata ranges
+    if (/^\d+$/.test(host) || host.startsWith('[') || host.includes(':')) return false;
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+      if (
+        a === 10 ||
+        a === 127 ||
+        a === 0 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        (a === 100 && b >= 64 && b <= 127)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const ALLOWED_SUPPLIER_IMAGE_HOSTS = new Set([
+  'odaah.com',
+  'www.odaah.com',
+  'aagrimarket.com',
+  'www.aagrimarket.com',
+  'stihlea.co.ug',
+  'www.stihlea.co.ug',
+  'ntamu.com',
+  'www.ntamu.com',
+  'jiji.ug',
+  'pictures-uganda.jiji.africa',
+  'ug.jumia.is',
+  'jumia.ug',
+  'www.jumia.ug',
+  'bukoolachemicals.com',
+  'www.bukoolachemicals.com',
+  'baltonuganda.com',
+  'www.baltonuganda.com',
+  'qualitychemicals.co.ug',
+  'www.qualitychemicals.co.ug',
+  'ubuy.ug',
+  'www.ubuy.ug',
+  'farmgainafrica.org',
+  'www.farmgainafrica.org',
+]);
+
 // Server Telemetry (for System Monitoring Console)
 const telemetry = {
   startedAt: Date.now(),
@@ -72,7 +162,7 @@ const telemetry = {
   weatherRequestsCount: 0,
 };
 
-import marketplaceHandler from './api/marketplace.ts';
+import marketplaceHandler, { extractProductImageFromHtml } from './api/marketplace.ts';
 
 // Uganda tea district coordinates (primary districts + urban hubs)
 const UGANDA_DISTRICT_COORDS: Record<string, { lat: number; lon: number }> = {
@@ -165,6 +255,13 @@ async function startServer() {
   const app = express();
   const port = Number(process.env.PORT) || 3000;
 
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self)');
+    next();
+  });
+
   app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -193,7 +290,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/ai/diagnose', requireAuth, async (req: AuthRequest, res: Response) => {
+  app.post('/api/ai/diagnose', optionalAuth, rateLimit('ai-diagnose', 20, 60_000), async (req: AuthRequest, res: Response) => {
     const parsed = diagnoseRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid scan request.' });
@@ -210,6 +307,7 @@ async function startServer() {
 
     try {
       const { imageBase64, mimeType, district, farmName, plotName, notes } = parsed.data;
+      const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z+.-]+;base64,/, '').trim();
       const contextLines = [
         district ? `District: ${district}, Uganda` : 'Region: Uganda tea belt',
         farmName ? `Farm: ${farmName}` : null,
@@ -233,43 +331,66 @@ Return strictly JSON matching the schema:
 - treatmentSteps: 3 to 5 specific, actionable field steps suitable for smallholder or estate tea farmers in Uganda.
 - followUpDays: Recommended integer number of days for follow-up inspection (e.g. 7 for High, 14 for Medium, 21 for Low).`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              { inlineData: { data: imageBase64, mimeType } },
-            ],
-          },
-        ],
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              diseaseName: { type: Type.STRING },
-              affectedArea: { type: Type.STRING },
-              cause: { type: Type.STRING },
-              confidence: { type: Type.NUMBER },
-              severity: { type: Type.STRING, enum: ['Low', 'Medium', 'High'] },
-              recommendedAction: { type: Type.STRING },
-              treatmentSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
-              followUpDays: { type: Type.NUMBER },
+      const runDiagnose = async (modelName: string) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                { inlineData: { data: cleanBase64, mimeType } },
+              ],
             },
-            required: [
-              'diseaseName',
-              'affectedArea',
-              'cause',
-              'confidence',
-              'severity',
-              'recommendedAction',
-              'treatmentSteps',
-              'followUpDays',
-            ],
+          ],
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                diseaseName: { type: Type.STRING },
+                affectedArea: { type: Type.STRING },
+                cause: { type: Type.STRING },
+                confidence: { type: Type.NUMBER },
+                severity: { type: Type.STRING, enum: ['Low', 'Medium', 'High'] },
+                recommendedAction: { type: Type.STRING },
+                treatmentSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+                followUpDays: { type: Type.NUMBER },
+              },
+              required: [
+                'diseaseName',
+                'affectedArea',
+                'cause',
+                'confidence',
+                'severity',
+                'recommendedAction',
+                'treatmentSteps',
+                'followUpDays',
+              ],
+            },
           },
-        },
-      });
+        });
+
+      const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-neon'];
+      let response: any = null;
+      let lastErr: any = null;
+      for (const modelName of candidateModels) {
+        try {
+          response = await runDiagnose(modelName);
+          break;
+        } catch (err: any) {
+          lastErr = err;
+          const msg = String(err?.message || err || '');
+          const isTransient =
+            err?.status === 503 ||
+            err?.status === 429 ||
+            msg.includes('503') ||
+            msg.includes('UNAVAILABLE') ||
+            msg.includes('high demand');
+          if (!isTransient) throw err;
+          console.warn(`Model ${modelName} busy (${msg.slice(0, 120)}), trying fallback...`);
+        }
+      }
+      if (!response) throw lastErr || new Error('All AI diagnosis models are temporarily busy.');
 
       const rawText = (response.text || '{}').trim();
       const firstBrace = rawText.indexOf('{');
@@ -279,18 +400,63 @@ Return strictly JSON matching the schema:
           ? rawText.slice(firstBrace, lastBrace + 1)
           : rawText;
       const result = JSON.parse(jsonBody);
+      const rawSeverity = String(result?.severity || '').trim();
+      const severity: 'Low' | 'Medium' | 'High' =
+        rawSeverity === 'High' || rawSeverity === 'Medium' || rawSeverity === 'Low'
+          ? rawSeverity
+          : 'Medium';
+      const confidenceNum = Number(result?.confidence);
+      const confidence = Number.isFinite(confidenceNum)
+        ? Math.max(0, Math.min(100, Math.round(confidenceNum)))
+        : 75;
+      const followUpNum = Number(result?.followUpDays);
+      const followUpDays = Number.isFinite(followUpNum)
+        ? Math.max(1, Math.min(60, Math.round(followUpNum)))
+        : severity === 'High'
+        ? 7
+        : severity === 'Medium'
+        ? 14
+        : 21;
+      const treatmentSteps = Array.isArray(result?.treatmentSteps)
+        ? result.treatmentSteps
+            .map((s: unknown) => String(s || '').trim())
+            .filter(Boolean)
+            .slice(0, 8)
+        : [];
+      const normalizedResult = {
+        diseaseName: String(result?.diseaseName || 'Tea Leaf Observation').trim().slice(0, 120) || 'Tea Leaf Observation',
+        affectedArea: String(result?.affectedArea || 'Foliage').trim().slice(0, 100) || 'Foliage',
+        cause: String(result?.cause || 'Field Assessment').trim().slice(0, 100) || 'Field Assessment',
+        confidence,
+        severity,
+        recommendedAction:
+          String(result?.recommendedAction || 'Inspect nearby tea bushes and monitor foliage moisture.')
+            .trim()
+            .slice(0, 600) || 'Inspect nearby tea bushes and monitor foliage moisture.',
+        treatmentSteps:
+          treatmentSteps.length > 0
+            ? treatmentSteps
+            : ['Inspect affected tea bushes closely and isolate heavily damaged shoots.'],
+        followUpDays,
+      };
       telemetry.aiTotalLatencyMs += Date.now() - startTime;
-      return res.json(result);
+      return res.json(normalizedResult);
     } catch (error: any) {
       telemetry.aiDiagnosesErrors += 1;
       console.error('Server Gemini diagnosis error:', error);
+      const rawMsg = String(error?.message || '');
+      const cleanError = rawMsg.includes('503') || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('high demand')
+        ? 'AI diagnosis model is experiencing temporary high demand. Please tap Retry Scan in a moment.'
+        : rawMsg.startsWith('{')
+        ? 'Unable to complete leaf diagnosis right now. Please try again.'
+        : rawMsg || 'Unable to complete leaf diagnosis. Please try again.';
       return res.status(502).json({
-        error: error?.message || 'Unable to complete leaf diagnosis. Please try again.',
+        error: cleanError,
       });
     }
   });
 
-  app.post('/api/ai/tts', requireAuth, async (req: AuthRequest, res: Response) => {
+  app.post('/api/ai/tts', optionalAuth, rateLimit('ai-tts', 25, 60_000), async (req: AuthRequest, res: Response) => {
     const parsed = ttsRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid audio request.' });
@@ -309,12 +475,20 @@ Return strictly JSON matching the schema:
       let spokenScript = text;
 
       if (language !== 'English') {
-        const translation = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: `Translate the following tea farming treatment guidance accurately and naturally into ${language} for a Ugandan tea farmer. Keep it clear, practical, and concise (max 90 words). Return only the translated text.\n\n${text}`,
-        });
-        if (translation.text?.trim()) {
-          spokenScript = translation.text.trim();
+        const translationPrompt = `Translate the following tea farming treatment guidance accurately and naturally into ${language} for a Ugandan tea farmer. Keep it clear, practical, and concise (max 90 words). Return only the translated text.\n\n${text}`;
+        for (const modelName of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
+          try {
+            const translation = await ai.models.generateContent({
+              model: modelName,
+              contents: translationPrompt,
+            });
+            if (translation.text?.trim()) {
+              spokenScript = translation.text.trim();
+              break;
+            }
+          } catch {
+            // Try fallback model
+          }
         }
       }
 
@@ -443,7 +617,7 @@ Return strictly JSON matching the schema:
               2500
             )
           : Promise.resolve(null),
-        fetchJsonWithTimeout(openMeteoUrl, undefined, 3200),
+        fetchJsonWithTimeout(openMeteoUrl, undefined, 4500),
         hasValidCachedSoil ? Promise.resolve(null) : fetchSoilPoint(lat, lon, 2500),
         hasGpsCoords ? fetchJsonWithTimeout(bigDataCloudUrl, undefined, 2000) : Promise.resolve(null),
         hasGpsCoords
@@ -698,7 +872,48 @@ Return strictly JSON matching the schema:
     }
   });
 
-  app.get('/api/marketplace/live', requireAuth, async (req: AuthRequest, res: Response) => {
+  app.get('/api/marketplace/image', rateLimit('market-image', 60, 60_000), async (req: Request, res: Response) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    if (!isSafePublicHttpsUrl(rawUrl)) {
+      return res.status(400).json({ error: 'Invalid or disallowed image URL.' });
+    }
+    const parsed = new URL(rawUrl);
+    if (!ALLOWED_SUPPLIER_IMAGE_HOSTS.has(parsed.hostname.toLowerCase())) {
+      return res.status(403).json({ error: 'Image host is not in the Ugandan supplier allowlist.' });
+    }
+
+    try {
+      const upstream = await fetch(parsed.toString(), {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5000),
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; ChaiQMarketplace/1.0)',
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*',
+        },
+      });
+      if (upstream.status >= 300 && upstream.status < 400) {
+        return res.status(403).json({ error: 'Redirects are not permitted on image proxy.' });
+      }
+      if (!upstream.ok) {
+        return res.status(502).json({ error: 'Upstream supplier image unavailable.' });
+      }
+      const cType = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (!cType.startsWith('image/') || cType.includes('svg')) {
+        return res.status(415).json({ error: 'Unsupported supplier media type.' });
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.length > 5 * 1024 * 1024) {
+        return res.status(413).json({ error: 'Supplier image exceeds size limit.' });
+      }
+      res.setHeader('Content-Type', cType);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.send(buf);
+    } catch {
+      return res.status(502).json({ error: 'Unable to load supplier image.' });
+    }
+  });
+
+  app.get('/api/marketplace/live', optionalAuth, rateLimit('market-live', 10, 60_000), async (req: AuthRequest, res: Response) => {
     if (!process.env.GEMINI_API_KEY) {
       return res.status(503).json({
         error: 'Live marketplace search requires GEMINI_API_KEY in Settings > Secrets.',
@@ -747,14 +962,37 @@ Return ONLY a valid JSON array of 12 objects (at least 10 items required, no mar
 - "sourceUrl": direct product or marketplace URL found in search (or empty string if unavailable)
 - "imageKey": strictly one of "fertilizer", "plucker", "sprayer", "pruning", "basket", "leaves"`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
+      const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-neon'];
+      let response: any = null;
+      let lastErr: any = null;
+      for (const modelName of candidateModels) {
+        try {
+          response = await ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: {
+              tools: [{ googleSearch: {} }],
+              ...(modelName === 'gemini-4-hydrogen'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+            },
+          });
+          break;
+        } catch (err: any) {
+          lastErr = err;
+          const msg = String(err?.message || err || '');
+          const isTransient =
+            err?.status === 503 ||
+            err?.status === 429 ||
+            msg.includes('503') ||
+            msg.includes('429') ||
+            msg.includes('UNAVAILABLE') ||
+            msg.includes('high demand');
+          if (!isTransient) throw err;
+          console.warn(`Marketplace live model ${modelName} busy (${msg.slice(0, 120)}), trying fallback...`);
+        }
+      }
+      if (!response) throw lastErr || new Error('Live supplier search models are temporarily busy.');
 
       const rawText = (response.text || '').trim();
       const firstBracket = rawText.indexOf('[');
@@ -786,41 +1024,47 @@ Return ONLY a valid JSON array of 12 objects (at least 10 items required, no mar
         }
       }
 
-      // Extract real og:image / product images from grounding URLs or item sourceUrls (fast 1.8s timeout)
+      // Extract real og:image / product images with SSRF-guarded redirect hopping (max 2 safe hops)
       const resolvePageImageAndUrl = async (
         candidateUrl: string
       ): Promise<{ finalUrl: string; imageUrl?: string }> => {
-        if (!candidateUrl || !candidateUrl.startsWith('http')) {
-          return { finalUrl: candidateUrl };
+        if (!isSafePublicHttpsUrl(candidateUrl)) {
+          return { finalUrl: '' };
         }
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 1800);
+        const timer = setTimeout(() => controller.abort(), 2400);
         try {
-          const resp = await fetch(candidateUrl, {
-            redirect: 'follow',
-            signal: controller.signal,
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (compatible; ChaiQ-AgriTech/1.0)',
-              Accept: 'text/html,application/xhtml+xml',
-            },
-          });
-          const finalUrl = resp.url || candidateUrl;
-          if (!resp.ok) return { finalUrl };
+          let currentUrl = candidateUrl;
+          let resp: globalThis.Response | null = null;
+          for (let hop = 0; hop < 3; hop++) {
+            resp = await fetch(currentUrl, {
+              redirect: 'manual',
+              signal: controller.signal,
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (compatible; ChaiQ-AgriTech/1.0)',
+                Accept: 'text/html,application/xhtml+xml',
+              },
+            });
+            if (resp.status >= 300 && resp.status < 400) {
+              const loc = resp.headers.get('location');
+              if (!loc) break;
+              const nextUrl = new URL(loc, currentUrl).toString();
+              if (!isSafePublicHttpsUrl(nextUrl)) {
+                return { finalUrl: currentUrl };
+              }
+              currentUrl = nextUrl;
+              continue;
+            }
+            break;
+          }
+          const finalUrl = isSafePublicHttpsUrl(currentUrl) ? currentUrl : '';
+          if (!resp || !resp.ok || !finalUrl) return { finalUrl };
           const cType = resp.headers.get('content-type') || '';
           if (!cType.includes('text/html')) return { finalUrl };
-          const html = (await resp.text()).slice(0, 45000);
-          const ogMatch =
-            html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
-            html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i) ||
-            html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i);
-          const rawImg = ogMatch?.[1]?.trim();
-          if (
-            rawImg &&
-            rawImg.startsWith('https://') &&
-            !rawImg.includes('favicon') &&
-            !rawImg.endsWith('.svg')
-          ) {
-            return { finalUrl, imageUrl: rawImg };
+          const html = (await resp.text()).slice(0, 60000);
+          const extracted = extractProductImageFromHtml(html, finalUrl);
+          if (extracted && isSafePublicHttpsUrl(extracted)) {
+            return { finalUrl, imageUrl: extracted };
           }
           return { finalUrl };
         } catch {
@@ -830,16 +1074,37 @@ Return ONLY a valid JSON array of 12 objects (at least 10 items required, no mar
         }
       };
 
-      const resolvedSources = await Promise.all(
-        sources.slice(0, 8).map(async (s) => {
-          const resolved = await resolvePageImageAndUrl(s.uri);
-          return {
-            ...s,
-            uri: resolved.finalUrl || s.uri,
-            imageUrl: resolved.imageUrl,
-          };
-        })
-      );
+      const itemSourceUrls = parsedItems
+        .slice(0, 14)
+        .map((raw: any) => (typeof raw?.sourceUrl === 'string' ? raw.sourceUrl.trim() : ''))
+        .filter(
+          (url: string) =>
+            url.startsWith('https://') &&
+            !url.includes('vertexaisearch.cloud.google.com') &&
+            !seenUris.has(url) &&
+            isSafePublicHttpsUrl(url)
+        );
+      const uniqueDirectUrls = Array.from(new Set<string>(itemSourceUrls)).slice(0, 10);
+
+      const [resolvedSources, resolvedItemUrls] = await Promise.all([
+        Promise.all(
+          sources.slice(0, 8).map(async (s) => {
+            const resolved = await resolvePageImageAndUrl(s.uri);
+            return {
+              ...s,
+              uri: resolved.finalUrl || s.uri,
+              imageUrl: resolved.imageUrl,
+            };
+          })
+        ),
+        Promise.all(
+          uniqueDirectUrls.map(async (url) => {
+            const resolved = await resolvePageImageAndUrl(url);
+            return [url, resolved] as const;
+          })
+        ),
+      ]);
+      const directImageMap = new Map(resolvedItemUrls);
 
       const allowedCats = new Set(['Inputs', 'Equipment', 'Leaves', 'Services', 'Other']);
       const allowedKeys = new Set(['fertilizer', 'plucker', 'sprayer', 'pruning', 'basket', 'leaves']);
@@ -860,8 +1125,9 @@ Return ONLY a valid JSON array of 12 objects (at least 10 items required, no mar
         const unit = String(raw?.unit || 'per unit').trim().slice(0, 32);
 
         const rawUrl = typeof raw?.sourceUrl === 'string' && raw.sourceUrl.startsWith('http')
-          ? raw.sourceUrl
+          ? raw.sourceUrl.trim()
           : '';
+        const directScraped = rawUrl ? directImageMap.get(rawUrl) : undefined;
         const matchedSource =
           resolvedSources.find(
             (s) =>
@@ -870,9 +1136,10 @@ Return ONLY a valid JSON array of 12 objects (at least 10 items required, no mar
                 s.title.toLowerCase().includes(sellerName.toLowerCase().split(' ')[0] || ''))
           ) || resolvedSources[index % Math.max(1, resolvedSources.length)];
 
-        const finalSourceUrl = rawUrl && !rawUrl.includes('vertexaisearch.cloud.google.com')
-          ? rawUrl
-          : matchedSource?.uri || '';
+        const finalSourceUrl =
+          rawUrl && !rawUrl.includes('vertexaisearch.cloud.google.com')
+            ? directScraped?.finalUrl || rawUrl
+            : matchedSource?.uri || '';
 
         let sourceDomain = 'Uganda Web';
         if (finalSourceUrl) {
@@ -895,7 +1162,7 @@ Return ONLY a valid JSON array of 12 objects (at least 10 items required, no mar
           sellerName,
           sourceUrl: finalSourceUrl,
           sourceDomain,
-          liveImageUrl: matchedSource?.imageUrl || '',
+          liveImageUrl: directScraped?.imageUrl || matchedSource?.imageUrl || '',
           imageKey,
           fetchedDate: today,
           isLiveWeb: true,
@@ -919,8 +1186,15 @@ Return ONLY a valid JSON array of 12 objects (at least 10 items required, no mar
       });
     } catch (error: any) {
       console.error('Live Uganda marketplace fetch failed:', error);
+      const rawMsg = String(error?.message || '');
+      const cleanError =
+        rawMsg.includes('503') || rawMsg.includes('429') || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('high demand')
+          ? 'Live supplier search is experiencing temporary high demand. Please retry in a moment.'
+          : rawMsg.startsWith('{')
+          ? 'Unable to fetch live Ugandan marketplace items right now.'
+          : rawMsg || 'Unable to fetch live Ugandan marketplace items right now.';
       return res.status(502).json({
-        error: error?.message || 'Unable to fetch live Ugandan marketplace items right now.',
+        error: cleanError,
       });
     }
   });

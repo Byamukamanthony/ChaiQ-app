@@ -59,6 +59,10 @@
         "elevationMeters": { "type": "number" },
         "soilMoisture": { "type": "number" },
         "soilPh": { "type": "number" },
+        "airTempC": { "type": "number" },
+        "soilTempC": { "type": "number" },
+        "humidityPct": { "type": "number" },
+        "rainfallMm": { "type": "number" },
         "nitrogenLevel": { "type": "string", "enum": ["Low", "Good", "Optimal"] },
         "healthScore": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -83,6 +87,29 @@
       },
       "required": ["farmId", "farmerId", "name", "teaVariety", "areaAcres", "createdAt"]
     },
+    "EnvironmentalReading": {
+      "title": "Environmental Reading",
+      "description": "Historical soil and microclimate readings recorded on a farm.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string", "maxLength": 128 },
+        "farmerId": { "type": "string", "maxLength": 128 },
+        "farmerName": { "type": "string", "maxLength": 100 },
+        "organisationId": { "type": "string", "maxLength": 128 },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "source": { "type": "string", "enum": ["manual", "device"] },
+        "soilMoisture": { "type": "number" },
+        "soilPh": { "type": "number" },
+        "airTempC": { "type": "number" },
+        "soilTempC": { "type": "number" },
+        "humidityPct": { "type": "number" },
+        "rainfallMm": { "type": "number" },
+        "nitrogenLevel": { "type": "string", "enum": ["Low", "Good", "Optimal"] },
+        "healthScore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "farmerId", "recordedBy", "source", "soilMoisture", "soilPh", "nitrogenLevel", "healthScore", "createdAt"]
+    },
     "Observation": {
       "title": "Crop Observation",
       "description": "AI-assisted crop-health observation and diagnosis record with offline sync support.",
@@ -102,9 +129,12 @@
         "cause": { "type": "string", "maxLength": 100 },
         "confidence": { "type": "number" },
         "severity": { "type": "string", "enum": ["Low", "Medium", "High"] },
+        "recommendedAction": { "type": "string", "maxLength": 600 },
         "treatmentSteps": { "type": "array" },
         "notes": { "type": "string", "maxLength": 1000 },
         "imageDataUrl": { "type": "string", "maxLength": 350000 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "storagePath": { "type": "string", "maxLength": 300 },
         "status": { "type": "string", "enum": ["Open", "In Treatment", "Follow-up Due", "Resolved", "Escalated"] },
         "followUpDate": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -203,7 +233,8 @@
         "currency": { "type": "string", "enum": ["UGX", "USD", "KSh"] },
         "category": { "type": "string", "enum": ["Leaves", "Equipment", "Services", "Inputs", "Other"] },
         "status": { "type": "string", "enum": ["Available", "Sold"] },
-        "imageUrl": { "type": "string", "maxLength": 500 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "storagePath": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "authorName", "title", "description", "price", "category", "status", "createdAt"]
@@ -246,6 +277,10 @@
     "/farms/{farmId}/plots/{plotId}": {
       "schema": "FarmPlot",
       "description": "Tea plots/blocks belonging to a farm."
+    },
+    "/farms/{farmId}/environmentalReadings/{readingId}": {
+      "schema": "EnvironmentalReading",
+      "description": "Timestamped field and soil readings recorded for a farm."
     },
     "/observations/{obsId}": {
       "schema": "Observation",

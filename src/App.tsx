@@ -61,16 +61,18 @@ import {
   collection,
   db,
   doc,
+  formatFriendlyFirestoreError,
   getDoc,
   getRedirectResult,
   googleProvider,
+  handleFirestoreError,
   limit,
   onAuthStateChanged,
   onSnapshot,
+  OperationType,
   orderBy,
   query,
   setDoc,
-  signInAnonymously,
   signInWithPopup,
   signInWithRedirect,
   testConnection,
@@ -99,8 +101,15 @@ import {
 } from './lib/offlineQueue';
 import { SUPPORTED_LANGUAGES, UGANDA_TEA_DISTRICTS } from './lib/ugandaData';
 import { logAuditEvent } from './lib/auditService';
+import { migrateGuestDataToFirestore } from './lib/guestMigration';
 import { cn } from './lib/utils';
-import { getAllLocalPlots, getLocalFarms, localFarmEventName } from './lib/localFarmStore';
+import {
+  getAllLocalPlots,
+  getLocalFarms,
+  getLocalFollowUps,
+  getLocalObservations,
+  localFarmEventName,
+} from './lib/localFarmStore';
 
 import Button from './components/Button';
 import Card from './components/Card';
@@ -141,7 +150,7 @@ interface AuthContextValue {
   syncingOffline: boolean;
   syncOfflineQueue: () => Promise<void>;
   clearOfflineQueue: () => Promise<void>;
-  refreshWeather: () => Promise<void>;
+  refreshWeather: () => Promise<WeatherData | null>;
   useGpsLocation: () => Promise<void>;
   selectDistrictLocation: (district: string) => Promise<void>;
   signIn: () => Promise<void>;
@@ -433,36 +442,10 @@ function AuthProvider({ children }: { children: ReactNode }) {
       setUser(currentUser);
 
       if (!currentUser) {
-        setProfile(null);
+        setProfile(createLocalGuestProfile());
         setProfileLoading(false);
-        let anonBlocked = false;
-        try {
-          anonBlocked = sessionStorage.getItem(ANON_BLOCKED_SESSION_KEY) === '1';
-        } catch {
-          anonBlocked = false;
-        }
-        if (anonBlocked) {
-          setProfile(createLocalGuestProfile());
-          setProfileLoading(false);
-          setError(null);
-          setLoading(false);
-          return;
-        }
-        try {
-          // Create a persistent, private anonymous session if enabled in Firebase Auth.
-          await signInAnonymously(auth);
-        } catch {
-          try {
-            sessionStorage.setItem(ANON_BLOCKED_SESSION_KEY, '1');
-          } catch {
-            // Ignore storage errors
-          }
-          // Fall back cleanly to a persistent local guest profile without blocking the UI.
-          setProfile(createLocalGuestProfile());
-          setProfileLoading(false);
-          setError(null);
-          setLoading(false);
-        }
+        setError(null);
+        setLoading(false);
         return;
       }
 
@@ -474,32 +457,48 @@ function AuthProvider({ children }: { children: ReactNode }) {
         raw: Record<string, any> | undefined,
         currentUser: User
       ): UserProfile => {
+        const savedGuest = loadSavedGuestData();
+        const manualDistrict = (() => {
+          try {
+            return localStorage.getItem(MANUAL_DISTRICT_KEY) || '';
+          } catch {
+            return '';
+          }
+        })();
         const safeRole =
           raw?.role === 'farmer' ||
           raw?.role === 'field_officer' ||
-          raw?.role === 'org_admin'
+          raw?.role === 'org_admin' ||
+          raw?.role === 'super_admin'
             ? raw.role
             : 'farmer';
         const safeDistrict =
-          typeof raw?.district === 'string' && raw.district.trim()
-            ? raw.district.trim()
-            : 'Kabarole';
+          (typeof raw?.district === 'string' && raw.district.trim()) ||
+          (typeof savedGuest.district === 'string' && savedGuest.district.trim()) ||
+          manualDistrict ||
+          'Kampala';
         const safeDisplayName =
-          typeof raw?.displayName === 'string' && raw.displayName.trim()
-            ? raw.displayName.trim()
-            : (currentUser.displayName || 'Tea Farmer').slice(0, 100);
+          (typeof raw?.displayName === 'string' && raw.displayName.trim()) ||
+          (currentUser.displayName || '').trim().slice(0, 100) ||
+          (typeof savedGuest.displayName === 'string' && savedGuest.displayName.trim()) ||
+          'Tea Farmer';
 
         return {
           uid: typeof raw?.uid === 'string' && raw.uid ? raw.uid : currentUser.uid,
-          displayName: safeDisplayName,
+          displayName: safeDisplayName.slice(0, 100),
           email: typeof raw?.email === 'string' ? raw.email : currentUser.email || '',
-          phone: typeof raw?.phone === 'string' ? raw.phone : '',
+          phone: typeof raw?.phone === 'string' ? raw.phone : typeof savedGuest.phone === 'string' ? savedGuest.phone : '',
           role: safeRole,
           organisationId: typeof raw?.organisationId === 'string' ? raw.organisationId : '',
           organisationName:
             typeof raw?.organisationName === 'string' ? raw.organisationName : '',
           district: safeDistrict,
-          subCounty: typeof raw?.subCounty === 'string' ? raw.subCounty : '',
+          subCounty:
+            typeof raw?.subCounty === 'string'
+              ? raw.subCounty
+              : typeof savedGuest.subCounty === 'string'
+              ? savedGuest.subCounty
+              : '',
           location:
             typeof raw?.location === 'string' && raw.location
               ? raw.location
@@ -509,6 +508,10 @@ function AuthProvider({ children }: { children: ReactNode }) {
             raw?.preferredLanguage === 'Runyankore' ||
             raw?.preferredLanguage === 'Swahili'
               ? raw.preferredLanguage
+              : savedGuest.preferredLanguage === 'Luganda' ||
+                savedGuest.preferredLanguage === 'Runyankore' ||
+                savedGuest.preferredLanguage === 'Swahili'
+              ? savedGuest.preferredLanguage
               : 'English',
           subscription: raw?.subscription === 'Premium' ? 'Premium' : 'Free',
           farmHealth: typeof raw?.farmHealth === 'number' ? raw.farmHealth : 90,
@@ -520,18 +523,46 @@ function AuthProvider({ children }: { children: ReactNode }) {
       };
 
       try {
-        const snap = await getDoc(profileRef);
+        const snap = await getDoc(profileRef).catch((err) =>
+          handleFirestoreError(err, OperationType.GET, `users/${currentUser.uid}`)
+        );
+        let activeProfile: UserProfile;
         if (!snap.exists()) {
           const newProfile = normalizeUserProfile(undefined, currentUser);
-          await setDoc(profileRef, newProfile);
+          await setDoc(profileRef, newProfile).catch((err) =>
+            handleFirestoreError(err, OperationType.CREATE, `users/${currentUser.uid}`)
+          );
+          const guestOrgId = loadSavedGuestData().organisationId;
+          const guestOrgName = loadSavedGuestData().organisationName;
+          if (guestOrgId && newProfile.role === 'farmer') {
+            await updateDoc(profileRef, {
+              organisationId: guestOrgId,
+              organisationName: guestOrgName || '',
+              updatedAt: Timestamp.now(),
+            }).catch(() => {});
+            newProfile.organisationId = guestOrgId;
+            newProfile.organisationName = guestOrgName || '';
+          }
+          activeProfile = newProfile;
           setProfile(newProfile);
         } else {
-          const rawData = snap.data();
-          setProfile(normalizeUserProfile(rawData, currentUser));
-          if (rawData?.role === 'super_admin') {
-            updateDoc(profileRef, { role: 'farmer', updatedAt: Timestamp.now() }).catch(() => {});
-          }
+          activeProfile = normalizeUserProfile(snap.data(), currentUser);
+          setProfile(activeProfile);
         }
+
+        migrateGuestDataToFirestore(activeProfile)
+          .then((syncedCount) => {
+            if (syncedCount > 0) {
+              addToast(
+                'Local Records Synced',
+                `${syncedCount} browser farm/scan record(s) backed up to your Google Cloud account.`,
+                'success'
+              );
+            }
+          })
+          .catch((syncErr) => {
+            console.warn('Guest data migration warning:', syncErr);
+          });
 
         unsubProfile = onSnapshot(
           profileRef,
@@ -541,12 +572,12 @@ function AuthProvider({ children }: { children: ReactNode }) {
             }
           },
           (err) => {
-            console.warn('Live profile listener warning:', err);
+            handleFirestoreError(err, OperationType.GET, `users/${currentUser.uid}`);
           }
         );
       } catch (err: any) {
         console.error('Failed to load or initialize profile:', err);
-        setError('Unable to load your ChaiQ profile. Please check your connection.');
+        setError(formatFriendlyFirestoreError(err, 'Unable to load your ChaiQ profile. Please check your connection.'));
       } finally {
         setProfileLoading(false);
       }
@@ -583,8 +614,8 @@ function AuthProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const refreshWeather = useCallback(async () => {
-    if (!profile) return;
+  const refreshWeather = useCallback(async (): Promise<WeatherData | null> => {
+    if (!profile) return null;
     setWeatherLoading(true);
     try {
       let mode = 'gps';
@@ -620,7 +651,9 @@ function AuthProvider({ children }: { children: ReactNode }) {
       if (data) {
         setWeather(data);
         applyResolvedLocationToProfile(data);
+        return data;
       }
+      return null;
     } finally {
       setWeatherLoading(false);
     }
@@ -698,11 +731,27 @@ function AuthProvider({ children }: { children: ReactNode }) {
         }
         const nextLocation = `${district}, Uganda`;
         if (auth.currentUser && profile.uid !== 'guest-local') {
-          await updateDoc(doc(db, 'users', profile.uid), {
-            district,
-            location: nextLocation,
-            updatedAt: Timestamp.now(),
-          });
+          const userDocRef = doc(db, 'users', profile.uid);
+          try {
+            await updateDoc(userDocRef, {
+              district,
+              location: nextLocation,
+              updatedAt: Timestamp.now(),
+            });
+          } catch (writeErr: any) {
+            if (writeErr?.code === 'not-found') {
+              await setDoc(userDocRef, {
+                ...profile,
+                district,
+                location: nextLocation,
+                organisationId: '',
+                organisationName: '',
+                updatedAt: Timestamp.now(),
+              });
+            } else {
+              handleFirestoreError(writeErr, OperationType.UPDATE, `users/${profile.uid}`);
+            }
+          }
         } else {
           saveGuestProfileData({ district, location: nextLocation });
         }
@@ -713,7 +762,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         if (data) setWeather(data);
         addToast('District Updated', `Showing live conditions for ${nextLocation}.`, 'success');
       } catch (err: any) {
-        addToast('Location Update Failed', err?.message || 'Unable to switch district.', 'error');
+        addToast('Location Update Failed', formatFriendlyFirestoreError(err, 'Unable to switch district.'), 'error');
       } finally {
         setWeatherLoading(false);
       }
@@ -888,12 +937,27 @@ function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = async () => {
     setError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred.user) {
+        addToast(
+          'Signed in with Google',
+          `Connected as ${cred.user.displayName || cred.user.email || 'Google user'}.`,
+          'success'
+        );
+      }
     } catch (err: any) {
       if (err.code === 'auth/popup-blocked') {
-        setError('Sign-in popup was blocked. Try "Use Redirect Sign-In" below.');
-      } else {
-        setError(err?.message || 'Unable to sign in.');
+        const msg = 'Sign-in popup was blocked by your browser. Try "Use Redirect Sign-In" in Profile.';
+        setError(msg);
+        addToast('Popup Blocked', msg, 'warning');
+      } else if (err.code === 'auth/unauthorized-domain') {
+        const msg = `Domain ${window.location.hostname} must be added under Firebase Console → Authentication → Settings → Authorized domains.`;
+        setError(msg);
+        addToast('Authorized Domain Required', msg, 'error');
+      } else if (err.code !== 'auth/popup-closed-by-user') {
+        const msg = err?.message || 'Unable to sign in with Google.';
+        setError(msg);
+        addToast('Google Sign-In Failed', msg, 'error');
       }
     }
   };
@@ -1004,21 +1068,21 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (profile?.uid === 'guest-local') {
-      const refreshLocalFarms = () => {
+      const refreshLocalData = () => {
         setFarms(getLocalFarms());
         setPlotsByFarm(getAllLocalPlots());
+        setObservations(getLocalObservations());
+        setFollowUps(getLocalFollowUps());
         setDataLoading(false);
       };
-      refreshLocalFarms();
-      window.addEventListener(localFarmEventName(), refreshLocalFarms);
-      window.addEventListener('storage', refreshLocalFarms);
-      setObservations([]);
-      setFollowUps([]);
+      refreshLocalData();
+      window.addEventListener(localFarmEventName(), refreshLocalData);
+      window.addEventListener('storage', refreshLocalData);
       setAlerts([]);
       setOrganisations([]);
       return () => {
-        window.removeEventListener(localFarmEventName(), refreshLocalFarms);
-        window.removeEventListener('storage', refreshLocalFarms);
+        window.removeEventListener(localFarmEventName(), refreshLocalData);
+        window.removeEventListener('storage', refreshLocalData);
       };
     }
     if (!profile?.uid) {
@@ -1047,8 +1111,8 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
         setDataLoading(false);
       },
       (err) => {
-        console.warn('Farms listener error:', err);
         setDataLoading(false);
+        handleFirestoreError(err, OperationType.LIST, 'farms');
       }
     );
 
@@ -1059,7 +1123,7 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
           sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() } as CropObservation)))
         );
       },
-      (err) => console.warn('Observations listener error:', err)
+      (err) => handleFirestoreError(err, OperationType.LIST, 'observations')
     );
 
     const unsubFollowUps = onSnapshot(
@@ -1069,19 +1133,19 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
           sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() } as FollowUpRecord)))
         );
       },
-      (err) => console.warn('Follow-ups listener error:', err)
+      (err) => handleFirestoreError(err, OperationType.LIST, 'followUps')
     );
 
     const unsubAlerts = onSnapshot(
       query(collection(db, 'alerts'), orderBy('createdAt', 'desc'), limit(25)),
       (snap) => setAlerts(snap.docs.map((d) => ({ id: d.id, ...d.data() } as AlertItem))),
-      (err) => console.warn('Alerts listener error:', err)
+      (err) => handleFirestoreError(err, OperationType.LIST, 'alerts')
     );
 
     const unsubOrgs = onSnapshot(
       query(collection(db, 'organisations'), orderBy('name', 'asc')),
       (snap) => setOrganisations(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Organisation))),
-      (err) => console.warn('Organisations listener error:', err)
+      (err) => handleFirestoreError(err, OperationType.LIST, 'organisations')
     );
 
     return () => {
@@ -1108,7 +1172,7 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
           const plots = snap.docs.map((d) => ({ id: d.id, ...d.data() } as FarmPlot));
           setPlotsByFarm((prev) => ({ ...prev, [farm.id]: plots }));
         },
-        (err) => console.warn(`Plots listener (${farm.id}):`, err)
+        (err) => handleFirestoreError(err, OperationType.LIST, `farms/${farm.id}/plots`)
       )
     );
 
@@ -1339,10 +1403,10 @@ function HomePage({
   const handleRefreshTemp = async () => {
     setRefreshingWeather(true);
     try {
-      await refreshWeather();
+      const updated = await refreshWeather();
       addToast(
         'Surroundings Updated',
-        `Synced live weather & soil telemetry for ${weather?.location || profile.district || 'your area'}.`,
+        `Synced live weather & soil telemetry for ${updated?.location || weather?.location || profile.district || 'your area'}.`,
         'info'
       );
     } finally {
@@ -1429,36 +1493,47 @@ function HomePage({
             Today&apos;s field suggestion
           </p>
 
-          {/* Dark Obsidian Field Map & Surroundings Hero Card */}
-          <div className="relative rounded-[30px] bg-[#111312] text-white p-5 sm:p-6 overflow-hidden min-h-[224px] flex flex-col justify-between gap-4">
-            {/* Subtle Dark Topographic Grid + Lime Route Vector SVG */}
+          {/* Dark Obsidian ChaiQ Plantation Contour & Parcel Hero Card */}
+          <div className="relative rounded-[30px] bg-[#111312] text-white p-5 sm:p-6 overflow-hidden min-h-[228px] flex flex-col justify-between gap-4">
+            {/* Authentic ChaiQ Tea Plantation Terraced Contours & Parcel Graphic */}
             <svg
               aria-hidden="true"
               viewBox="0 0 400 220"
-              className="absolute inset-0 w-full h-full pointer-events-none opacity-45"
+              className="absolute inset-0 w-full h-full pointer-events-none"
               preserveAspectRatio="none"
             >
+              {/* Highland elevation contour bands */}
               <g stroke="rgba(255,255,255,0.06)" strokeWidth="1" fill="none">
-                <path d="M 0 40 Q 110 25 220 55 T 400 45" />
-                <path d="M 0 85 Q 95 110 205 80 T 400 105" />
-                <path d="M 0 135 Q 130 115 245 145 T 400 130" />
-                <path d="M 0 180 Q 120 195 250 170 T 400 185" />
-                <path d="M 75 0 L 55 220" />
-                <path d="M 165 0 L 185 220" />
-                <path d="M 275 0 L 255 220" />
-                <path d="M 350 0 L 365 220" />
+                <path d="M -20 42 C 90 18, 195 66, 305 34 S 410 52, 430 40" />
+                <path d="M -20 76 C 85 52, 200 98, 310 66 S 410 86, 430 74" />
+                <path d="M -20 112 C 95 88, 210 132, 318 100 S 410 118, 430 108" />
+                <path d="M -20 148 C 100 124, 215 166, 326 136 S 410 152, 430 144" />
+                <path d="M -20 184 C 110 162, 225 198, 336 172 S 410 186, 430 178" />
               </g>
-              <path
-                d="M 145 148 L 285 148 Q 305 148 305 128 L 305 74"
+              {/* Terraced tea hedge rows inside estate parcel */}
+              <g stroke="rgba(186,236,52,0.16)" strokeWidth="1.2" fill="none">
+                <path d="M 190 104 Q 252 88 318 96" />
+                <path d="M 185 117 Q 252 101 324 109" />
+                <path d="M 182 130 Q 252 114 329 122" />
+                <path d="M 184 143 Q 254 127 332 135" />
+              </g>
+              {/* Highlighted ChaiQ Tea Block Parcel Boundary */}
+              <polygon
+                points="178,96 322,82 342,146 196,158"
+                fill="rgba(186,236,52,0.07)"
                 stroke="#BAEC34"
-                strokeWidth="2"
-                strokeDasharray="4 4"
-                fill="none"
-                opacity="0.7"
+                strokeWidth="1.5"
+                strokeDasharray="5 4"
+                strokeOpacity="0.65"
               />
-              <circle cx="145" cy="148" r="4" fill="#FFFFFF" opacity="0.85" />
-              <circle cx="305" cy="72" r="14" fill="rgba(186,236,52,0.16)" />
-              <circle cx="305" cy="72" r="5" fill="#BAEC34" />
+              {/* Estate parcel corner markers */}
+              <circle cx="178" cy="96" r="2.5" fill="#BAEC34" opacity="0.7" />
+              <circle cx="322" cy="82" r="2.5" fill="#BAEC34" opacity="0.7" />
+              <circle cx="342" cy="146" r="2.5" fill="#BAEC34" opacity="0.7" />
+              {/* Primary Active Tea Plot Beacon */}
+              <circle cx="262" cy="118" r="18" fill="rgba(186,236,52,0.16)" />
+              <circle cx="262" cy="118" r="9" fill="rgba(186,236,52,0.3)" />
+              <circle cx="262" cy="118" r="4.5" fill="#BAEC34" />
             </svg>
 
             {/* Top Weather & Location Row */}
@@ -1493,7 +1568,7 @@ function HomePage({
 
               <div className="text-right shrink-0 space-y-1">
                 <span className="inline-block text-[11px] font-semibold text-lime">
-                  {displayDistrict}
+                  {primaryFarm ? primaryFarm.name : `${displayDistrict} Belt`}
                 </span>
                 <p className="text-xs font-medium text-white/80 tabular-nums">
                   {weather ? `${weather.humidity}% RH` : '--%'} · {weather ? `${weather.windKph} km/h` : '--'}
@@ -1537,9 +1612,17 @@ function HomePage({
               </div>
             )}
 
-            {/* Bottom Surroundings Strip + Crisp White Pill CTA */}
+            {/* Bottom Tea Microclimate & Plucking Status Strip + Location Pill CTA */}
             <div className="relative z-10 flex items-end justify-between gap-3 pt-2">
-              <div className="space-y-0.5 min-w-0">
+              <div className="space-y-1 min-w-0">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-lime/90">
+                  <span className="w-1.5 h-1.5 rounded-full bg-lime" />
+                  <span>
+                    {weather && weather.humidity >= 85
+                      ? 'Blister Blight Watch · High Canopy RH'
+                      : 'Plucking & Spray Window'}
+                  </span>
+                </span>
                 <p className="text-[11px] font-medium text-white/75 tabular-nums truncate">
                   {weather
                     ? [
@@ -1549,7 +1632,7 @@ function HomePage({
                       ]
                         .filter(Boolean)
                         .join(' · ')
-                    : 'Tap Location to set GPS or district'}
+                    : 'Tap Location to set GPS or tea district'}
                 </p>
               </div>
               <button
@@ -1778,7 +1861,7 @@ function AlertsPage() {
     region: profile?.district || 'Kabarole',
   });
 
-  const canPostAlert = profile?.role === 'org_admin';
+  const canPostAlert = profile?.role === 'org_admin' || profile?.role === 'super_admin';
 
   const filteredAlerts = alerts.filter(
     (a) => categoryFilter === 'All' || (a.category || 'Advisory') === categoryFilter
@@ -1798,7 +1881,9 @@ function AlertsPage() {
       if (profile.organisationId) {
         payload.organisationId = profile.organisationId;
       }
-      const docRef = await addDoc(collection(db, 'alerts'), payload);
+      const docRef = await addDoc(collection(db, 'alerts'), payload).catch((err) =>
+        handleFirestoreError(err, OperationType.CREATE, 'alerts')
+      );
       await logAuditEvent({
         action: 'PUBLISH_ALERT',
         entityType: 'alert',
@@ -1813,14 +1898,14 @@ function AlertsPage() {
         message: '',
         type: 'warning',
         category: 'Disease',
-        region: profile.district || 'Kabarole',
+        region: profile.district || 'Kampala',
       });
       addToast('Alert Published', 'Farmers in the selected district can now view this advisory.', 'success');
     } catch (err: any) {
       if (err instanceof z.ZodError) {
         setFormError(err.issues[0].message);
       } else {
-        setFormError(err?.message || 'Unable to publish alert.');
+        setFormError(formatFriendlyFirestoreError(err, 'Unable to publish alert.'));
       }
     } finally {
       setSubmitting(false);
@@ -2008,6 +2093,7 @@ const settingsProfileSchema = z.object({
 function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void }) {
   const navigate = useNavigate();
   const {
+    user,
     profile,
     setProfile,
     isOnline,
@@ -2060,7 +2146,9 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
   if (!profile) return null;
 
   const canAccessOrg =
-    profile.role === 'field_officer' || profile.role === 'org_admin';
+    profile.role === 'field_officer' ||
+    profile.role === 'org_admin' ||
+    profile.role === 'super_admin';
   const canEditOrgLink = (profile.role || 'farmer') === 'farmer';
   const pendingFollowUpsCount = followUps.filter((f) => f.outcome === 'Pending').length;
 
@@ -2094,7 +2182,9 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
       }
 
       if (auth.currentUser && profile.uid !== 'guest-local') {
-        await updateDoc(doc(db, 'users', profile.uid), updates);
+        await updateDoc(doc(db, 'users', profile.uid), updates).catch((err) =>
+          handleFirestoreError(err, OperationType.UPDATE, `users/${profile.uid}`)
+        );
       } else {
         saveGuestProfileData(updates);
       }
@@ -2132,7 +2222,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
       if (err instanceof z.ZodError) {
         setProfileError(err.issues[0].message);
       } else {
-        setProfileError(err?.message || 'Unable to save account settings.');
+        setProfileError(formatFriendlyFirestoreError(err, 'Unable to save account settings.'));
       }
     } finally {
       setSavingProfile(false);
@@ -2146,7 +2236,9 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
         await updateDoc(doc(db, 'users', profile.uid), {
           preferredLanguage: lang,
           updatedAt: Timestamp.now(),
-        });
+        }).catch((err) =>
+          handleFirestoreError(err, OperationType.UPDATE, `users/${profile.uid}`)
+        );
       } else {
         saveGuestProfileData({ preferredLanguage: lang });
       }
@@ -2154,7 +2246,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
       addToast('Language Updated', `Voice guidance set to ${lang}.`, 'success');
     } catch (err: any) {
       console.error('Language update error:', err);
-      addToast('Update Failed', err?.message || 'Unable to update voice guidance language.', 'error');
+      addToast('Update Failed', formatFriendlyFirestoreError(err, 'Unable to update voice guidance language.'), 'error');
     } finally {
       setSavingLang(false);
     }
@@ -2174,11 +2266,15 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-lg font-bold text-text-primary">{profile.displayName || 'Tea Farmer'}</h2>
               <Badge variant="success">{(profile.role || 'farmer').replace(/_/g, ' ')}</Badge>
-              {isAnonymous && <Badge variant="neutral">Guest Session</Badge>}
+              {(!user || isAnonymous || profile.uid === 'guest-local') ? (
+                <Badge variant="neutral">Browser Bucket</Badge>
+              ) : (
+                <Badge variant="info">Google Synced</Badge>
+              )}
             </div>
             <p className="text-xs text-muted truncate">
               {profile.email ? `${profile.email} · ` : ''}
-              {profile.district || 'Kabarole'}, Uganda
+              {profile.district || 'Kampala'}, Uganda
             </p>
             {profile.organisationName && (
               <p className="text-xs font-semibold text-primary">{profile.organisationName}</p>
@@ -2197,19 +2293,19 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
           </div>
         </div>
 
-        {isAnonymous && (
+        {(!user || isAnonymous || profile.uid === 'guest-local') && (
           <div className="pt-3 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
-              <p className="text-xs font-bold text-text-primary">Sync with Google Account</p>
+              <p className="text-xs font-bold text-text-primary">Sign in with Google to Sync Cloud Buckets</p>
               <p className="text-xs text-muted">
-                Sign in with Google to back up your farms across devices or access Organisation workspaces.
+                Connect your Google account to save leaf scan images, farms, and marketplace listings in Firebase Cloud Storage across devices.
               </p>
               {authError && <p className="text-xs font-semibold text-danger pt-1">{authError}</p>}
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Button size="sm" onClick={signIn}>
+              <Button size="sm" variant="lime" onClick={signIn}>
                 <LogIn size={14} />
-                <span>Sign in with Google</span>
+                <span>Continue with Google</span>
               </Button>
               <Button size="sm" variant="outline" onClick={signInRedirect}>
                 Redirect
@@ -2306,7 +2402,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
             className="w-full p-4 min-h-[60px] flex items-center justify-between hover:bg-surface-muted/60 text-left cursor-pointer transition-colors"
           >
             <div className="flex items-center gap-3.5">
-              <div className="w-10 h-10 rounded-full bg-primary text-white flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-full bg-[#111312] text-lime dark:bg-lime dark:text-[#111312] flex items-center justify-center shrink-0">
                 <Building2 size={18} />
               </div>
               <div>
@@ -2569,10 +2665,17 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
           <Sparkles size={16} />
           <span>View App Walkthrough</span>
         </Button>
-        <Button variant="danger" fullWidth onClick={signOut}>
-          <LogOut size={16} />
-          <span>{isAnonymous ? 'Reset Guest Session' : 'Sign Out'}</span>
-        </Button>
+        {user && !isAnonymous ? (
+          <Button variant="danger" fullWidth onClick={signOut}>
+            <LogOut size={16} />
+            <span>Sign Out</span>
+          </Button>
+        ) : (
+          <Button variant="lime" fullWidth onClick={signIn}>
+            <LogIn size={16} />
+            <span>Sign in with Google</span>
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -2583,7 +2686,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
 function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, profile, setProfile, loading, profileLoading, error, isOnline, weather, syncOfflineQueue } =
+  const { user, profile, setProfile, loading, profileLoading, error, isOnline, weather, signIn, syncOfflineQueue } =
     useAuth();
   const { farms, plotsByFarm, observations, followUps, alerts, organisations } = useFarmData();
 
@@ -2618,7 +2721,9 @@ function AppShell() {
   }
 
   const canAccessOrg =
-    profile.role === 'field_officer' || profile.role === 'org_admin';
+    profile.role === 'field_officer' ||
+    profile.role === 'org_admin' ||
+    profile.role === 'super_admin';
 
   const activeWorkspace = location.pathname.startsWith('/org') ? 'org' : 'farmer';
 
@@ -2685,6 +2790,16 @@ function AppShell() {
               <WifiOff size={11} />
               <span>Offline</span>
             </span>
+          )}
+          {(!user || user.isAnonymous || profile.uid === 'guest-local') && (
+            <button
+              type="button"
+              onClick={signIn}
+              className="h-8 px-2.5 rounded-full bg-lime text-[#111312] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-lime-hover"
+            >
+              <LogIn size={12} />
+              <span>Google</span>
+            </button>
           )}
           <ThemeToggleButton className="w-9 h-9" />
           <button
@@ -2774,6 +2889,28 @@ function AppShell() {
 
           <div className="flex items-center gap-2.5 shrink-0">
             <ThemeToggleButton />
+            {(!user || user.isAnonymous || profile.uid === 'guest-local') ? (
+              <Button size="sm" variant="outline" onClick={signIn}>
+                <LogIn size={14} />
+                <span>Sign in with Google</span>
+              </Button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => navigate('/settings')}
+                aria-label="Google Account Settings"
+                className="h-10 pl-1.5 pr-3 rounded-full bg-surface border border-border hover:bg-surface-muted inline-flex items-center gap-2 text-xs font-semibold text-text-primary cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-full bg-[#111312] text-lime flex items-center justify-center overflow-hidden shrink-0">
+                  {user.photoURL ? (
+                    <img src={user.photoURL} alt={profile.displayName} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                  ) : (
+                    <UserIcon size={13} />
+                  )}
+                </span>
+                <span className="max-w-[110px] truncate">{profile.displayName.split(' ')[0]}</span>
+              </button>
+            )}
             <Button size="sm" variant="lime" onClick={() => openScanner(null)}>
               <Camera size={15} />
               <span>Scan leaf</span>

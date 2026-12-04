@@ -16,7 +16,16 @@ import {
   FollowUpRecord,
   WeatherData,
 } from '../../types/agritech';
-import { db, doc, updateDoc, Timestamp } from '../../lib/firebase';
+import {
+  db,
+  doc,
+  updateDoc,
+  Timestamp,
+  handleFirestoreError,
+  formatFriendlyFirestoreError,
+  OperationType,
+} from '../../lib/firebase';
+import { updateLocalFollowUpOutcome } from '../../lib/localFarmStore';
 import Card from '../Card';
 import Badge from '../Badge';
 import Button from '../Button';
@@ -159,17 +168,33 @@ export default function FarmerAnalyticsView({
     setUpdatingFollowUpId(item.id);
     setFollowUpError(null);
     try {
-      await updateDoc(doc(db, 'followUps', item.id), {
-        outcome,
-        updatedAt: Timestamp.now(),
-      });
-      if (outcome === 'Resolved' || outcome === 'Escalated') {
-        await updateDoc(doc(db, 'observations', item.observationId), {
-          status: outcome,
+      if (item.id.startsWith('local-')) {
+        updateLocalFollowUpOutcome(item.id, item.observationId, outcome);
+        return;
+      }
+      const followUpPath = `followUps/${item.id}`;
+      try {
+        await updateDoc(doc(db, 'followUps', item.id), {
+          outcome,
+          updatedAt: Timestamp.now(),
         });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, followUpPath);
+      }
+      if ((outcome === 'Resolved' || outcome === 'Escalated') && item.observationId) {
+        const obsPath = `observations/${item.observationId}`;
+        try {
+          await updateDoc(doc(db, 'observations', item.observationId), {
+            status: outcome,
+          });
+        } catch (obsErr: any) {
+          if (obsErr?.code !== 'not-found') {
+            handleFirestoreError(obsErr, OperationType.UPDATE, obsPath);
+          }
+        }
       }
     } catch (err: any) {
-      setFollowUpError(err?.message || 'Unable to update follow-up status.');
+      setFollowUpError(formatFriendlyFirestoreError(err, 'Unable to update follow-up status.'));
     } finally {
       setUpdatingFollowUpId(null);
     }
@@ -517,6 +542,12 @@ export default function FarmerAnalyticsView({
                       month: 'short',
                       year: 'numeric',
                     })
+                  : obs.createdAt
+                  ? new Date(obs.createdAt).toLocaleDateString('en-GB', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    })
                   : 'Recent';
               return (
                 <button
@@ -526,9 +557,9 @@ export default function FarmerAnalyticsView({
                   className="w-full py-3 flex items-center justify-between gap-3 text-left hover:bg-background/70 rounded-xl px-2 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    {obs.imageDataUrl ? (
+                    {(obs.imageUrl || obs.imageDataUrl) ? (
                       <img
-                        src={obs.imageDataUrl}
+                        src={obs.imageUrl || obs.imageDataUrl}
                         alt={obs.diseaseName}
                         referrerPolicy="no-referrer"
                         className="w-11 h-11 rounded-xl object-cover border border-border shrink-0"

@@ -19,38 +19,31 @@ export default function Logo({
 }: LogoProps) {
   const [imgError, setImgError] = useState(false);
 
-  const boxSizes = {
-    sm: 'w-9 h-9 rounded-xl p-1',
-    md: 'w-11 h-11 rounded-xl p-1',
-    lg: 'w-14 h-14 rounded-2xl p-1.5',
+  const iconSizes = {
+    sm: 'w-8 h-8',
+    md: 'w-10 h-10',
+    lg: 'w-14 h-14',
   };
 
-  const iconSizes = {
-    sm: 18,
-    md: 22,
-    lg: 28,
+  const fallbackSizes = {
+    sm: 20,
+    md: 24,
+    lg: 32,
   };
 
   return (
     <div className={cn('inline-flex items-center gap-2.5 shrink-0', className)}>
-      <div
-        className={cn(
-          'rounded-full bg-lime/25 dark:bg-white/10 flex items-center justify-center shrink-0 overflow-hidden',
-          boxSizes[size]
-        )}
-      >
-        {!imgError ? (
-          <img
-            src={LOGO_URL}
-            alt="ChaiQ logo"
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            className="w-full h-full object-contain"
-          />
-        ) : (
-          <Leaf size={iconSizes[size]} className="text-primary" strokeWidth={2.2} />
-        )}
-      </div>
+      {!imgError ? (
+        <img
+          src={LOGO_URL}
+          alt="ChaiQ logo"
+          referrerPolicy="no-referrer"
+          onError={() => setImgError(true)}
+          className={cn('object-contain shrink-0', iconSizes[size])}
+        />
+      ) : (
+        <Leaf size={fallbackSizes[size]} className="text-primary shrink-0" strokeWidth={2.2} />
+      )}
       {showText && (
         <div className="flex flex-col leading-tight">
           <span className="text-lg font-extrabold tracking-tight text-text-primary whitespace-nowrap shrink-0">
