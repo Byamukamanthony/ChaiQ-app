@@ -490,6 +490,10 @@ function AuthProvider({ children }: { children: ReactNode }) {
           uid: typeof raw?.uid === 'string' && raw.uid ? raw.uid : currentUser.uid,
           displayName: safeDisplayName.slice(0, 100),
           email: typeof raw?.email === 'string' ? raw.email : currentUser.email || '',
+          photoURL:
+            currentUser.photoURL ||
+            currentUser.providerData.find((provider) => provider.providerId === 'google.com')?.photoURL ||
+            (typeof raw?.photoURL === 'string' ? raw.photoURL : undefined),
           phone: typeof raw?.phone === 'string' ? raw.phone : typeof savedGuest.phone === 'string' ? savedGuest.phone : '',
           role: safeRole,
           organisationId: typeof raw?.organisationId === 'string' ? raw.organisationId : '',
@@ -561,6 +565,13 @@ function AuthProvider({ children }: { children: ReactNode }) {
             !storedName ||
             ['tea farmer', 'farmer', 'user'].includes(storedName.toLowerCase());
           const identityPatch: Record<string, unknown> = {};
+          const googlePhotoURL =
+            currentUser.photoURL ||
+            currentUser.providerData.find((provider) => provider.providerId === 'google.com')?.photoURL ||
+            '';
+          if (googlePhotoURL && storedProfile.photoURL !== googlePhotoURL) {
+            identityPatch.photoURL = googlePhotoURL;
+          }
           if (shouldBackfillName && activeProfile.displayName !== storedName) {
             identityPatch.displayName = activeProfile.displayName;
           }
@@ -1350,6 +1361,7 @@ function HomePage({
   // Firebase's top-level photoURL can be empty for older sessions even when
   // the Google provider has a profile photo. Check both identity locations.
   const profilePhotoUrl =
+    profile?.photoURL ||
     user?.photoURL ||
     user?.providerData?.find((provider) => provider.providerId === 'google.com')?.photoURL ||
     '';
