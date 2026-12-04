@@ -58,10 +58,10 @@ export default async function handler(req: Req, res: Res) {
     const { imageBase64, mimeType, district, farmName, plotName, notes, language } = parsed.data;
     const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z+.-]+;base64,/, '').trim();
     const context = [
-      district ? \`District: \${district}, Uganda\` : 'Region: Uganda tea belt',
-      farmName ? \`Farm: \${farmName}\` : null,
-      plotName ? \`Plot/Block: \${plotName}\` : null,
-      notes ? \`Farmer notes: \${notes}\` : null,
+      district ? `District: ${district}, Uganda` : 'Region: Uganda tea belt',
+      farmName ? `Farm: ${farmName}` : null,
+      plotName ? `Plot/Block: ${plotName}` : null,
+      notes ? `Farmer notes: ${notes}` : null,
     ].filter(Boolean).join(' | ');
 
     const languageGuidance: Record<string, string> = {
@@ -70,11 +70,11 @@ export default async function handler(req: Req, res: Res) {
       Runyankore: 'Write in fluent, natural Runyankore as spoken in western Uganda. Use familiar farming vocabulary and respectful, simple phrasing. Do not substitute Luganda or Swahili, and do not translate word-for-word from English.',
       Swahili: 'Write in fluent, natural East African Kiswahili that is easy for Ugandan farmers to understand. Use familiar agricultural vocabulary and respectful, simple phrasing. Do not translate word-for-word from English.',
     };
-    const prompt = \`You are a senior tea agronomist specializing in Ugandan tea cultivation (Camellia sinensis).
+    const prompt = `You are a senior tea agronomist specializing in Ugandan tea cultivation (Camellia sinensis).
 Carefully analyze the attached crop photo. Consider Blister Blight, Grey Blight, Brown Blight, Red Rust, Tea Mosquito Bug Damage, Red Spider Mite, nutrient deficiencies, and healthy tea leaves.
-Context: \${context}
+Context: ${context}
 
-LANGUAGE REQUIREMENT: Write every farmer-facing text field in \${language}. \${languageGuidance[language] || languageGuidance.English}
+LANGUAGE REQUIREMENT: Write every farmer-facing text field in ${language}. ${languageGuidance[language] || languageGuidance.English}
 Keep established disease names recognizable; where useful, give a short local-language explanation beside the name. Keep explanations and instructions in the requested language. Avoid awkward literal translations, unnecessary English, mixed-language sentences, and invented local disease names. Use short, practical sentences a tea farmer can understand. Preserve numbers, units, and safety warnings accurately. If a precise local term is uncertain, explain the symptom plainly rather than inventing a word.
 The 'severity' value must remain exactly Low, Medium, or High for app compatibility. The 'isHealthy' value must be true only when the plant is assessed as healthy; false otherwise.
 
@@ -88,7 +88,7 @@ Return JSON with:
 - recommendedAction: 1-2 natural, practical sentences in the requested language
 - treatmentSteps: 3-5 specific, safe field steps in the requested language, suitable for Ugandan tea farmers
 - followUpDays: integer days until re-inspection (7 High, 14 Medium, 21 Low)
-If the image is unclear or not a tea plant, clearly say in the requested language that a reliable tea diagnosis cannot be made, set confidence low, and do not recommend a chemical treatment. Never invent symptoms, local terminology, pesticide names, or dosages. For chemical use, advise following the product label and local agricultural extension guidance. Before returning JSON, silently proofread every farmer-facing field for natural grammar, correct local-language usage, clarity, and consistency; rewrite any awkward or mixed-language phrasing. Do not expose this proofreading step.\`; 
+If the image is unclear or not a tea plant, clearly say in the requested language that a reliable tea diagnosis cannot be made, set confidence low, and do not recommend a chemical treatment. Never invent symptoms, local terminology, pesticide names, or dosages. For chemical use, advise following the product label and local agricultural extension guidance. Before returning JSON, silently proofread every farmer-facing field for natural grammar, correct local-language usage, clarity, and consistency; rewrite any awkward or mixed-language phrasing. Do not expose this proofreading step.`; 
 
     const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-neon'];
     let response: any = null;
@@ -109,7 +109,7 @@ If the image is unclear or not a tea plant, clearly say in the requested languag
           message.includes('503') || message.includes('429') ||
           message.includes('UNAVAILABLE') || message.toLowerCase().includes('high demand');
         if (!transient) throw error;
-        console.warn(\`[diagnosis] \${model} temporarily unavailable; trying fallback model.\`);
+        console.warn(`[diagnosis] ${model} temporarily unavailable; trying fallback model.`);
       }
     }
     if (!response) throw lastError || new Error('All diagnosis models are temporarily unavailable.');
