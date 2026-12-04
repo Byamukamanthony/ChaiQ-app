@@ -1496,7 +1496,6 @@ function HomePage({
                     src={profilePhotoUrl}
                     alt={safeDisplayName}
                     referrerPolicy="no-referrer"
-                    crossOrigin="anonymous"
                     onError={() => setProfileImageFailed(true)}
                     className="w-full h-full object-cover"
                   />
