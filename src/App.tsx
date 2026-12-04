@@ -2168,6 +2168,14 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
     addToast,
   } = useAuth();
   const { farms, observations, followUps, alerts, organisations } = useFarmData();
+  // Treat a linked Google identity or a non-anonymous Firebase account as signed in.
+  // This also handles Firebase sessions whose isAnonymous flag is stale after provider linking.
+  const hasCloudAccount = Boolean(
+    user &&
+      (!user.isAnonymous ||
+        Boolean(user.email) ||
+        user.providerData.some((provider) => provider.providerId === 'google.com'))
+  );
   const { theme, setTheme } = useTheme();
   const [savingLang, setSavingLang] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -2324,7 +2332,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-lg font-bold text-text-primary">{profile.displayName || 'Tea Farmer'}</h2>
               <Badge variant="success">{(profile.role || 'farmer').replace(/_/g, ' ')}</Badge>
-              {(!user || isAnonymous) ? (
+              {(!hasCloudAccount) ? (
                 <Badge variant="neutral">Browser Bucket</Badge>
               ) : (
                 <Badge variant="info">Google Synced</Badge>
@@ -2351,7 +2359,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
           </div>
         </div>
 
-        {(!user || isAnonymous || profile.uid === 'guest-local') && (
+        {!hasCloudAccount && (
           <div className="pt-3 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-xs font-bold text-text-primary">Sign in with Google to Sync Cloud Buckets</p>
@@ -2749,6 +2757,12 @@ function AppShell() {
   const { farms, plotsByFarm, observations, followUps, alerts, organisations } = useFarmData();
 
   const [shellProfileImageFailed, setShellProfileImageFailed] = useState(false);
+  const hasCloudAccount = Boolean(
+    user &&
+      (!user.isAnonymous ||
+        Boolean(user.email) ||
+        user.providerData.some((provider) => provider.providerId === 'google.com'))
+  );
   const shellProfilePhotoUrl =
     user?.photoURL ||
     user?.providerData?.find((provider) => provider.providerId === 'google.com')?.photoURL ||
@@ -2958,7 +2972,7 @@ function AppShell() {
 
           <div className="flex items-center gap-2.5 shrink-0">
             <ThemeToggleButton />
-            {(!user || user.isAnonymous || profile.uid === 'guest-local') ? (
+            {!hasCloudAccount ? (
               <Button size="sm" variant="outline" onClick={signIn}>
                 <LogIn size={14} />
                 <span>Sign in with Google</span>
