@@ -90,7 +90,7 @@ Return JSON with:
 - followUpDays: integer days until re-inspection (7 High, 14 Medium, 21 Low)
 If the image is unclear or not a tea plant, clearly say in the requested language that a reliable tea diagnosis cannot be made, set confidence low, and do not recommend a chemical treatment. Never invent symptoms, local terminology, pesticide names, or dosages. For chemical use, advise following the product label and local agricultural extension guidance. Before returning JSON, silently proofread every farmer-facing field for natural grammar, correct local-language usage, clarity, and consistency; rewrite any awkward or mixed-language phrasing. Do not expose this proofreading step.`; 
 
-    const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-neon'];
+    const models = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'];
     let response: any = null;
     let lastError: any = null;
 
@@ -107,7 +107,8 @@ If the image is unclear or not a tea plant, clearly say in the requested languag
         const message = String(error?.message || error || '');
         const transient = error?.status === 503 || error?.status === 429 ||
           message.includes('503') || message.includes('429') ||
-          message.includes('UNAVAILABLE') || message.toLowerCase().includes('high demand');
+          message.includes('UNAVAILABLE') || message.toLowerCase().includes('high demand') ||
+          message.toLowerCase().includes('overloaded');
         if (!transient) throw error;
         console.warn(`[diagnosis] ${model} temporarily unavailable; trying fallback model.`);
       }
@@ -141,7 +142,8 @@ If the image is unclear or not a tea plant, clearly say in the requested languag
     console.error('[diagnosis] Gemini request failed:', error);
     const message = String(error?.message || '');
     const temporary = error?.status === 503 || error?.status === 429 ||
-      message.includes('503') || message.includes('429') || message.includes('UNAVAILABLE');
+      message.includes('503') || message.includes('429') || message.includes('UNAVAILABLE') ||
+      message.toLowerCase().includes('overloaded');
     return res.status(502).json({
       error: temporary
         ? 'The diagnosis model is temporarily busy. Please retry the scan in a moment.'
