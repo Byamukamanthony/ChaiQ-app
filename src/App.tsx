@@ -1329,6 +1329,7 @@ function HomePage({
 }) {
   const navigate = useNavigate();
   const {
+    user,
     profile,
     weather,
     weatherLoading,
@@ -1344,6 +1345,14 @@ function HomePage({
   const { farms, plotsByFarm, observations, followUps, alerts, dataLoading } = useFarmData();
   const [refreshingWeather, setRefreshingWeather] = useState(false);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
+  const [profileImageFailed, setProfileImageFailed] = useState(false);
+
+  // Firebase's top-level photoURL can be empty for older sessions even when
+  // the Google provider has a profile photo. Check both identity locations.
+  const profilePhotoUrl =
+    user?.photoURL ||
+    user?.providerData?.find((provider) => provider.providerId === 'google.com')?.photoURL ||
+    '';
 
   const cropHealthRows = useMemo(() => {
     const scoreFromObs = (list: CropObservation[]): number | null => {
@@ -1482,11 +1491,13 @@ function HomePage({
               className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-lime p-[3px] shrink-0 hover:scale-105 active:scale-95 transition-transform cursor-pointer mt-1"
             >
               <span className="w-full h-full rounded-full bg-[#111312] text-white font-bold text-sm flex items-center justify-center overflow-hidden">
-                {auth.currentUser?.photoURL ? (
+                {profilePhotoUrl && !profileImageFailed ? (
                   <img
-                    src={auth.currentUser.photoURL}
+                    src={profilePhotoUrl}
                     alt={safeDisplayName}
                     referrerPolicy="no-referrer"
+                    crossOrigin="anonymous"
+                    onError={() => setProfileImageFailed(true)}
                     className="w-full h-full object-cover"
                   />
                 ) : (
