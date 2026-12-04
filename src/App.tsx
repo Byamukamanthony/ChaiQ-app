@@ -73,7 +73,6 @@ import {
   orderBy,
   query,
   setDoc,
-  signInWithPopup,
   signInWithRedirect,
   testConnection,
   Timestamp,
@@ -427,8 +426,12 @@ function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    getRedirectResult(auth).catch((err) => {
-      setError(`Sign-in redirect failed: ${err.message}`);
+    getRedirectResult(auth).catch((err: any) => {
+      const message =
+        err?.code === 'auth/unauthorized-domain'
+          ? `Domain ${window.location.hostname} must be added under Firebase Console → Authentication → Settings → Authorized domains.`
+          : err?.message || 'Google sign-in could not be completed. Please try again.';
+      setError(`Sign-in redirect failed: ${message}`);
     });
 
     let unsubProfile: (() => void) | null = null;
@@ -934,42 +937,24 @@ function AuthProvider({ children }: { children: ReactNode }) {
     addToast('Offline Queue Cleared', 'Local queued field scans have been removed.', 'info');
   }, [profile?.uid, refreshQueueCount, addToast]);
 
+  // Use full-page redirect authentication by default. This avoids popup blockers
+  // on mobile browsers, privacy-focused browsers, and embedded webviews.
   const signIn = async () => {
-    setError(null);
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      if (cred.user) {
-        addToast(
-          'Signed in with Google',
-          `Connected as ${cred.user.displayName || cred.user.email || 'Google user'}.`,
-          'success'
-        );
-      }
-    } catch (err: any) {
-      if (err.code === 'auth/popup-blocked') {
-        const msg = 'Sign-in popup was blocked by your browser. Try "Use Redirect Sign-In" in Profile.';
-        setError(msg);
-        addToast('Popup Blocked', msg, 'warning');
-      } else if (err.code === 'auth/unauthorized-domain') {
-        const msg = `Domain ${window.location.hostname} must be added under Firebase Console → Authentication → Settings → Authorized domains.`;
-        setError(msg);
-        addToast('Authorized Domain Required', msg, 'error');
-      } else if (err.code !== 'auth/popup-closed-by-user') {
-        const msg = err?.message || 'Unable to sign in with Google.';
-        setError(msg);
-        addToast('Google Sign-In Failed', msg, 'error');
-      }
-    }
-  };
-
-  const signInRedirect = async () => {
     setError(null);
     try {
       await signInWithRedirect(auth, googleProvider);
     } catch (err: any) {
-      setError(err?.message || 'Redirect sign-in failed.');
+      const msg =
+        err?.code === 'auth/unauthorized-domain'
+          ? `Domain ${window.location.hostname} must be added under Firebase Console → Authentication → Settings → Authorized domains.`
+          : err?.message || 'Unable to sign in with Google. Please try again.';
+      setError(msg);
+      addToast('Google Sign-In Failed', msg, 'error');
     }
   };
+
+  // Keep the existing Profile action working; both sign-in actions now use redirect.
+  const signInRedirect = signIn;
 
   const signOut = async () => {
     if (!auth.currentUser) {
