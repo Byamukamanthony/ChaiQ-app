@@ -78,6 +78,7 @@ export async function compressImageForUpload(file: File): Promise<CompressedImag
 
 export interface ServerDiagnosisResponse {
   diseaseName: string;
+  isHealthy: boolean;
   affectedArea: string;
   cause: string;
   confidence: number;
@@ -135,6 +136,7 @@ export async function analyzeAndSaveObservation(
       farmName: ctx.farmName,
       plotName: ctx.plotName,
       notes: ctx.notes,
+      language: ctx.profile.preferredLanguage || 'English',
     }),
   });
 
@@ -156,7 +158,7 @@ export async function analyzeAndSaveObservation(
   const safeSteps = Array.isArray(aiResult.treatmentSteps)
     ? aiResult.treatmentSteps.map((s) => String(s || '').trim().slice(0, 260)).filter(Boolean).slice(0, 10)
     : [];
-  const isHealthy = safeDiseaseName.toLowerCase().includes('healthy');
+  const isHealthy = aiResult.isHealthy === true || safeDiseaseName.toLowerCase().includes('healthy');
   const initialStatus = isHealthy ? 'Resolved' : 'Open';
 
   // Persist photo to Cloud Storage bucket (if Google authenticated) + local IndexedDB media bucket
