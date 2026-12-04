@@ -471,10 +471,18 @@ function AuthProvider({ children }: { children: ReactNode }) {
           (typeof savedGuest.district === 'string' && savedGuest.district.trim()) ||
           manualDistrict ||
           'Kampala';
+        const googleDisplayName = (currentUser.displayName || '').trim().slice(0, 100);
+        const storedDisplayName =
+          typeof raw?.displayName === 'string' ? raw.displayName.trim() : '';
+        const hasRealStoredName =
+          Boolean(storedDisplayName) &&
+          !['tea farmer', 'farmer', 'user'].includes(storedDisplayName.toLowerCase());
+        const emailName = (currentUser.email || '').split('@')[0].replace(/[._-]+/g, ' ').trim();
         const safeDisplayName =
-          (typeof raw?.displayName === 'string' && raw.displayName.trim()) ||
-          (currentUser.displayName || '').trim().slice(0, 100) ||
+          (hasRealStoredName ? storedDisplayName : '') ||
+          googleDisplayName ||
           (typeof savedGuest.displayName === 'string' && savedGuest.displayName.trim()) ||
+          emailName ||
           'Tea Farmer';
 
         return {
@@ -540,8 +548,33 @@ function AuthProvider({ children }: { children: ReactNode }) {
           activeProfile = newProfile;
           setProfile(newProfile);
         } else {
-          activeProfile = normalizeUserProfile(snap.data(), currentUser);
+          const storedProfile = snap.data();
+          activeProfile = normalizeUserProfile(storedProfile, currentUser);
           setProfile(activeProfile);
+
+          // Backfill Google identity details into older/guest-created cloud profiles.
+          // Keep a real name already chosen inside ChaiQ; replace only placeholders.
+          const storedName =
+            typeof storedProfile.displayName === 'string' ? storedProfile.displayName.trim() : '';
+          const shouldBackfillName =
+            !storedName ||
+            ['tea farmer', 'farmer', 'user'].includes(storedName.toLowerCase());
+          const identityPatch: Record<string, unknown> = {};
+          if (shouldBackfillName && activeProfile.displayName !== storedName) {
+            identityPatch.displayName = activeProfile.displayName;
+          }
+          if (
+            (!storedProfile.email || !String(storedProfile.email).trim()) &&
+            currentUser.email
+          ) {
+            identityPatch.email = currentUser.email;
+          }
+          if (Object.keys(identityPatch).length > 0) {
+            identityPatch.updatedAt = Timestamp.now();
+            await updateDoc(profileRef, identityPatch).catch((profileErr) => {
+              console.warn('Could not backfill Google profile details:', profileErr);
+            });
+          }
         }
 
         migrateGuestDataToFirestore(activeProfile)
