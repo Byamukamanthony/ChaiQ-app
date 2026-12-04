@@ -9,7 +9,7 @@ type Res = {
 };
 
 const inputSchema = z.object({
-  text: z.string().trim().min(1).max(2400),
+  text: z.string().trim().min(1).max(5000),
   language: z.enum(['English', 'Luganda', 'Runyankore', 'Swahili']).default('English'),
 });
 
