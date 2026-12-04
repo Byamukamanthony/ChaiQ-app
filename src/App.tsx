@@ -2746,6 +2746,17 @@ function AppShell() {
     useAuth();
   const { farms, plotsByFarm, observations, followUps, alerts, organisations } = useFarmData();
 
+  const [shellProfileImageFailed, setShellProfileImageFailed] = useState(false);
+  const shellProfilePhotoUrl =
+    user?.photoURL ||
+    user?.providerData?.find((provider) => provider.providerId === 'google.com')?.photoURL ||
+    profile?.photoURL ||
+    '';
+
+  useEffect(() => {
+    setShellProfileImageFailed(false);
+  }, [shellProfilePhotoUrl]);
+
   const [showOnboarding, setShowOnboarding] = useState(
     () => localStorage.getItem('chaiq_onboarding_done') !== 'true'
   );
@@ -2958,8 +2969,14 @@ function AppShell() {
                 className="h-10 pl-1.5 pr-3 rounded-full bg-surface border border-border hover:bg-surface-muted inline-flex items-center gap-2 text-xs font-semibold text-text-primary cursor-pointer"
               >
                 <span className="w-7 h-7 rounded-full bg-[#111312] text-lime flex items-center justify-center overflow-hidden shrink-0">
-                  {user.photoURL ? (
-                    <img src={user.photoURL} alt={profile.displayName} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                  {shellProfilePhotoUrl && !shellProfileImageFailed ? (
+                    <img
+                      src={shellProfilePhotoUrl}
+                      alt={profile.displayName}
+                      referrerPolicy="no-referrer"
+                      onError={() => setShellProfileImageFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <UserIcon size={13} />
                   )}
@@ -3090,7 +3107,17 @@ function AppShell() {
                   : 'bg-surface text-text-primary hover:bg-surface-muted'
               )}
             >
-              <Icon size={20} strokeWidth={active ? 2.4 : 2} />
+              {item.path === '/settings' && shellProfilePhotoUrl && !shellProfileImageFailed ? (
+                <img
+                  src={shellProfilePhotoUrl}
+                  alt="Profile"
+                  referrerPolicy="no-referrer"
+                  onError={() => setShellProfileImageFailed(true)}
+                  className="w-full h-full rounded-full object-cover"
+                />
+              ) : (
+                <Icon size={20} strokeWidth={active ? 2.4 : 2} />
+              )}
               {item.path === '/settings' && alerts.length > 0 && (
                 <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-danger" />
               )}
