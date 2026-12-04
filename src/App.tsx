@@ -487,7 +487,9 @@ function AuthProvider({ children }: { children: ReactNode }) {
           'Tea Farmer';
 
         return {
-          uid: typeof raw?.uid === 'string' && raw.uid ? raw.uid : currentUser.uid,
+          // The authenticated Firebase UID is authoritative. Older guest profiles may
+          // contain the placeholder `guest-local`; never let that override auth.
+          uid: currentUser.uid,
           displayName: safeDisplayName.slice(0, 100),
           email: typeof raw?.email === 'string' ? raw.email : currentUser.email || '',
           photoURL:
@@ -2322,7 +2324,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-lg font-bold text-text-primary">{profile.displayName || 'Tea Farmer'}</h2>
               <Badge variant="success">{(profile.role || 'farmer').replace(/_/g, ' ')}</Badge>
-              {(!user || isAnonymous || profile.uid === 'guest-local') ? (
+              {(!user || isAnonymous) ? (
                 <Badge variant="neutral">Browser Bucket</Badge>
               ) : (
                 <Badge variant="info">Google Synced</Badge>
@@ -2858,7 +2860,7 @@ function AppShell() {
               <span>Offline</span>
             </span>
           )}
-          {(!user || user.isAnonymous || profile.uid === 'guest-local') && (
+          {(!user || user.isAnonymous) && (
             <button
               type="button"
               onClick={signIn}
