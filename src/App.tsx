@@ -73,6 +73,7 @@ import {
   query,
   setDoc,
   signInWithPopup,
+  signInWithRedirect,
   testConnection,
   Timestamp,
   updateDoc,
@@ -961,14 +962,29 @@ function AuthProvider({ children }: { children: ReactNode }) {
     addToast('Offline Queue Cleared', 'Local queued field scans have been removed.', 'info');
   }, [profile?.uid, refreshQueueCount, addToast]);
 
-  // Use the popup flow on the Vercel-hosted app. It avoids the cross-domain
-  // redirect persistence problem that can leave users in the local guest session.
+  // Prefer a popup, but automatically fall back to a full-page redirect when
+  // the browser blocks popups. Firebase Auth state restores the signed-in user
+  // after the redirect and the existing profile listener loads their details.
   const signIn = async () => {
     setError(null);
     try {
       await signInWithPopup(auth, googleProvider);
       // onAuthStateChanged below loads the authenticated user's cloud profile.
     } catch (err: any) {
+      if (err?.code === 'auth/popup-blocked') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr: any) {
+          const redirectMsg =
+            redirectErr?.code === 'auth/unauthorized-domain'
+              ? `Domain ${window.location.hostname} must be added under Firebase Console → Authentication → Settings → Authorized domains.`
+              : redirectErr?.message || 'Google sign-in redirect could not be started. Please try again.';
+          setError(redirectMsg);
+          addToast('Google Sign-In Failed', redirectMsg, 'error');
+          return;
+        }
+      }
       const msg =
         err?.code === 'auth/unauthorized-domain'
           ? `Domain ${window.location.hostname} must be added under Firebase Console → Authentication → Settings → Authorized domains.`
