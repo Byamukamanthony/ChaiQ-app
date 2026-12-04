@@ -1,0 +1,137 @@
+import { GoogleGenAI, Type } from '@google/genai';
+import { z } from 'zod';
+
+type Req = { method?: string; body?: unknown };
+type Res = {
+  status: (code: number) => Res;
+  setHeader: (name: string, value: string) => void;
+  json: (body: unknown) => void;
+};
+
+const inputSchema = z.object({
+  imageBase64: z.string().min(100).max(3_500_000),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+  district: z.string().max(80).optional(),
+  farmName: z.string().max(120).optional(),
+  plotName: z.string().max(100).optional(),
+  notes: z.string().max(500).optional(),
+});
+
+const outputSchema = {
+  type: Type.OBJECT,
+  properties: {
+    diseaseName: { type: Type.STRING },
+    affectedArea: { type: Type.STRING },
+    cause: { type: Type.STRING },
+    confidence: { type: Type.NUMBER },
+    severity: { type: Type.STRING, enum: ['Low', 'Medium', 'High'] },
+    recommendedAction: { type: Type.STRING },
+    treatmentSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+    followUpDays: { type: Type.NUMBER },
+  },
+  required: ['diseaseName', 'affectedArea', 'cause', 'confidence', 'severity', 'recommendedAction', 'treatmentSteps', 'followUpDays'],
+};
+
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+
+export default async function handler(req: Req, res: Res) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const parsed = inputSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid scan request.' });
+  }
+  if (!process.env.GEMINI_API_KEY) {
+    console.error('[diagnosis] GEMINI_API_KEY is missing from Vercel environment variables.');
+    return res.status(503).json({ error: 'AI diagnosis is not configured. Add GEMINI_API_KEY to the Vercel project environment and redeploy.' });
+  }
+
+  try {
+    const { imageBase64, mimeType, district, farmName, plotName, notes } = parsed.data;
+    const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z+.-]+;base64,/, '').trim();
+    const context = [
+      district ? \`District: \${district}, Uganda\` : 'Region: Uganda tea belt',
+      farmName ? \`Farm: \${farmName}\` : null,
+      plotName ? \`Plot/Block: \${plotName}\` : null,
+      notes ? \`Farmer notes: \${notes}\` : null,
+    ].filter(Boolean).join(' | ');
+
+    const prompt = \`You are a senior tea agronomist specializing in Ugandan tea cultivation (Camellia sinensis).
+Carefully analyze the attached crop photo. Consider Blister Blight, Grey Blight, Brown Blight, Red Rust, Tea Mosquito Bug Damage, Red Spider Mite, nutrient deficiencies, and healthy tea leaves.
+Context: \${context}
+
+Return JSON with:
+- diseaseName: clear condition title
+- affectedArea: affected plant part
+- cause: Fungal, Pest, Nutrient, Environmental, Healthy, or Uncertain
+- confidence: integer 0-100; do not overstate certainty
+- severity: Low, Medium, or High (Low if healthy)
+- recommendedAction: 1-2 practical sentences for the farmer
+- treatmentSteps: 3-5 specific field steps suitable for Ugandan tea farmers
+- followUpDays: integer days until re-inspection (7 High, 14 Medium, 21 Low)
+If the image is unclear or not a tea plant, state that reliable tea diagnosis cannot be made. Never invent symptoms.\`;
+
+    const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-neon'];
+    let response: any = null;
+    let lastError: any = null;
+
+    for (const model of models) {
+      try {
+        response = await ai.models.generateContent({
+          model,
+          contents: [{ parts: [{ text: prompt }, { inlineData: { data: cleanBase64, mimeType } }] }],
+          config: { responseMimeType: 'application/json', responseSchema: outputSchema },
+        });
+        break;
+      } catch (error: any) {
+        lastError = error;
+        const message = String(error?.message || error || '');
+        const transient = error?.status === 503 || error?.status === 429 ||
+          message.includes('503') || message.includes('429') ||
+          message.includes('UNAVAILABLE') || message.toLowerCase().includes('high demand');
+        if (!transient) throw error;
+        console.warn(\`[diagnosis] \${model} temporarily unavailable; trying fallback model.\`);
+      }
+    }
+    if (!response) throw lastError || new Error('All diagnosis models are temporarily unavailable.');
+
+    const raw = String(response.text || '{}').trim();
+    const first = raw.indexOf('{');
+    const last = raw.lastIndexOf('}');
+    const result = JSON.parse(first >= 0 && last > first ? raw.slice(first, last + 1) : raw);
+
+    const severity = ['Low', 'Medium', 'High'].includes(result.severity) ? result.severity : 'Medium';
+    const confidence = Number(result.confidence);
+    const followUpDays = Number(result.followUpDays);
+    const steps = Array.isArray(result.treatmentSteps)
+      ? result.treatmentSteps.map((s: unknown) => String(s || '').trim()).filter(Boolean).slice(0, 8)
+      : [];
+
+    return res.status(200).json({
+      diseaseName: String(result.diseaseName || 'Tea Leaf Observation').slice(0, 120),
+      affectedArea: String(result.affectedArea || 'Foliage').slice(0, 100),
+      cause: String(result.cause || 'Uncertain').slice(0, 100),
+      confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(100, Math.round(confidence))) : 75,
+      severity,
+      recommendedAction: String(result.recommendedAction || 'Inspect nearby tea bushes and monitor for changes.').slice(0, 600),
+      treatmentSteps: steps.length ? steps : ['Inspect affected tea bushes closely and monitor nearby plants.'],
+      followUpDays: Number.isFinite(followUpDays) ? Math.max(1, Math.min(60, Math.round(followUpDays))) : (severity === 'High' ? 7 : severity === 'Medium' ? 14 : 21),
+    });
+  } catch (error: any) {
+    console.error('[diagnosis] Gemini request failed:', error);
+    const message = String(error?.message || '');
+    const temporary = error?.status === 503 || error?.status === 429 ||
+      message.includes('503') || message.includes('429') || message.includes('UNAVAILABLE');
+    return res.status(502).json({
+      error: temporary
+        ? 'The diagnosis model is temporarily busy. Please retry the scan in a moment.'
+        : 'Unable to complete leaf diagnosis. Check the AI service configuration and try again.',
+    });
+  }
+}
