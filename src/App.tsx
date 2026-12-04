@@ -1358,13 +1358,19 @@ function HomePage({
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [profileImageFailed, setProfileImageFailed] = useState(false);
 
-  // Firebase's top-level photoURL can be empty for older sessions even when
-  // the Google provider has a profile photo. Check both identity locations.
+  // Prefer the live Firebase Auth photo over a potentially stale Firestore
+  // copy. Older profiles may contain an expired/broken URL from a previous login.
   const profilePhotoUrl =
-    profile?.photoURL ||
     user?.photoURL ||
     user?.providerData?.find((provider) => provider.providerId === 'google.com')?.photoURL ||
+    profile?.photoURL ||
     '';
+
+  // If the signed-in account supplies a new photo URL, retry it instead of
+  // keeping the initials fallback from a previous failed image request.
+  useEffect(() => {
+    setProfileImageFailed(false);
+  }, [profilePhotoUrl]);
 
   const cropHealthRows = useMemo(() => {
     const scoreFromObs = (list: CropObservation[]): number | null => {
