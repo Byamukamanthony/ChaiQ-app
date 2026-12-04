@@ -88,7 +88,7 @@ Return JSON with:
 - recommendedAction: 1-2 natural, practical sentences in the requested language
 - treatmentSteps: 3-5 specific, safe field steps in the requested language, suitable for Ugandan tea farmers
 - followUpDays: integer days until re-inspection (7 High, 14 Medium, 21 Low)
-If the image is unclear or not a tea plant, clearly say in the requested language that a reliable tea diagnosis cannot be made, set confidence low, and do not recommend a chemical treatment. Never invent symptoms, local terminology, pesticide names, or dosages. For chemical use, advise following the product label and local agricultural extension guidance.\`; 
+If the image is unclear or not a tea plant, clearly say in the requested language that a reliable tea diagnosis cannot be made, set confidence low, and do not recommend a chemical treatment. Never invent symptoms, local terminology, pesticide names, or dosages. For chemical use, advise following the product label and local agricultural extension guidance. Before returning JSON, silently proofread every farmer-facing field for natural grammar, correct local-language usage, clarity, and consistency; rewrite any awkward or mixed-language phrasing. Do not expose this proofreading step.\`; 
 
     const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-neon'];
     let response: any = null;
