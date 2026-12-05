@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -63,6 +64,7 @@ import {
   doc,
   formatFriendlyFirestoreError,
   getDoc,
+  getRedirectResult,
   googleProvider,
   handleFirestoreError,
   limit,
@@ -139,6 +141,7 @@ interface AuthContextValue {
   setProfile: React.Dispatch<React.SetStateAction<UserProfile | null>>;
   loading: boolean;
   profileLoading: boolean;
+  signingIn: boolean;
   error: string | null;
   isOnline: boolean;
   isAnonymous: boolean;
@@ -151,7 +154,7 @@ interface AuthContextValue {
   clearOfflineQueue: () => Promise<void>;
   refreshWeather: () => Promise<WeatherData | null>;
   useGpsLocation: () => Promise<void>;
-  selectDistrictLocation: (district: string) => Promise<void>;
+  selectDistrictLocation: (district: string, opts?: { silent?: boolean }) => Promise<void>;
   signIn: () => Promise<void>;
   signInRedirect: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -321,7 +324,6 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 const GUEST_PROFILE_STORAGE_KEY = 'chaiq_guest_profile_v1';
 const LOCATION_MODE_KEY = 'chaiq_location_mode';
 const MANUAL_DISTRICT_KEY = 'chaiq_manual_district';
-const ANON_BLOCKED_SESSION_KEY = 'chaiq_anon_blocked';
 
 const loadSavedGuestData = (): Partial<UserProfile> => {
   try {
@@ -383,11 +385,62 @@ const createLocalGuestProfile = (): UserProfile => {
   };
 };
 
+function stripUndefined<T extends Record<string, any>>(obj: T): T {
+  return Object.fromEntries(
+    Object.entries(obj).filter(([, value]) => value !== undefined)
+  ) as T;
+}
+
+function resolveProfilePhotoUrl(
+  currentUser: User | null | undefined,
+  profile: Partial<UserProfile> | null | undefined
+): string {
+  const candidates = [
+    currentUser?.photoURL,
+    currentUser?.providerData?.find((provider) => provider.providerId === 'google.com')?.photoURL,
+    currentUser?.providerData?.find((provider) => Boolean(provider.photoURL))?.photoURL,
+    profile?.photoURL,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim();
+      if (trimmed && /^https?:\/\//i.test(trimmed)) {
+        return trimmed.slice(0, 1000);
+      }
+    }
+  }
+  return '';
+}
+
+function formatGoogleSignInError(err: any): string | null {
+  const code = err?.code || '';
+  if (code === 'auth/cancelled-popup-request') {
+    return null;
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Google sign-in was closed before it finished. Please try again.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return `Domain ${window.location.hostname} must be added under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Google Sign-In is not enabled in Firebase Authentication for this project.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while connecting to Google Sign-In. Check your internet connection and try again.';
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return 'An account already exists with this email using a different sign-in provider.';
+  }
+  return err?.message || 'Unable to sign in with Google. Please try again.';
+}
+
 function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -398,6 +451,8 @@ function AuthProvider({ children }: { children: ReactNode }) {
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncingOffline, setSyncingOffline] = useState(false);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
+  const signingInRef = useRef(false);
+  const pendingWelcomeToastRef = useRef(false);
 
   const addToast = useCallback(
     (title: string, message: string, type: ToastNotification['type'] = 'info') => {
@@ -426,6 +481,27 @@ function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    getRedirectResult(auth)
+      .then((cred) => {
+        if (!active || !cred?.user) return;
+        pendingWelcomeToastRef.current = true;
+        setError(null);
+      })
+      .catch((redirectErr: any) => {
+        if (!active) return;
+        const friendly = formatGoogleSignInError(redirectErr);
+        if (friendly) {
+          setError(friendly);
+          addToast('Google Sign-In Failed', friendly, 'error');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [addToast]);
+
+  useEffect(() => {
     let unsubProfile: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
@@ -446,11 +522,12 @@ function AuthProvider({ children }: { children: ReactNode }) {
 
       setLoading(false);
       setProfileLoading(true);
+      setError(null);
       const profileRef = doc(db, 'users', currentUser.uid);
 
       const normalizeUserProfile = (
         raw: Record<string, any> | undefined,
-        currentUser: User
+        activeUser: User
       ): UserProfile => {
         const savedGuest = loadSavedGuestData();
         const manualDistrict = (() => {
@@ -472,31 +549,40 @@ function AuthProvider({ children }: { children: ReactNode }) {
           (typeof savedGuest.district === 'string' && savedGuest.district.trim()) ||
           manualDistrict ||
           'Kampala';
-        const googleDisplayName = (currentUser.displayName || '').trim().slice(0, 100);
+        const googleDisplayName = (activeUser.displayName || '').trim().slice(0, 100);
         const storedDisplayName =
           typeof raw?.displayName === 'string' ? raw.displayName.trim() : '';
         const hasRealStoredName =
           Boolean(storedDisplayName) &&
           !['tea farmer', 'farmer', 'user'].includes(storedDisplayName.toLowerCase());
-        const emailName = (currentUser.email || '').split('@')[0].replace(/[._-]+/g, ' ').trim();
+        const emailName = (activeUser.email || '').split('@')[0].replace(/[._-]+/g, ' ').trim();
         const safeDisplayName =
           (hasRealStoredName ? storedDisplayName : '') ||
           googleDisplayName ||
           (typeof savedGuest.displayName === 'string' && savedGuest.displayName.trim()) ||
           emailName ||
           'Tea Farmer';
+        const resolvedPhoto = resolveProfilePhotoUrl(
+          activeUser,
+          raw as Partial<UserProfile> | undefined
+        );
 
         return {
           // The authenticated Firebase UID is authoritative. Older guest profiles may
           // contain the placeholder `guest-local`; never let that override auth.
-          uid: currentUser.uid,
+          uid: activeUser.uid,
           displayName: safeDisplayName.slice(0, 100),
-          email: typeof raw?.email === 'string' ? raw.email : currentUser.email || '',
-          photoURL:
-            currentUser.photoURL ||
-            currentUser.providerData.find((provider) => provider.providerId === 'google.com')?.photoURL ||
-            (typeof raw?.photoURL === 'string' ? raw.photoURL : undefined),
-          phone: typeof raw?.phone === 'string' ? raw.phone : typeof savedGuest.phone === 'string' ? savedGuest.phone : '',
+          email:
+            typeof raw?.email === 'string' && raw.email.trim()
+              ? raw.email
+              : activeUser.email || '',
+          ...(resolvedPhoto ? { photoURL: resolvedPhoto } : {}),
+          phone:
+            typeof raw?.phone === 'string'
+              ? raw.phone
+              : typeof savedGuest.phone === 'string'
+              ? savedGuest.phone
+              : '',
           role: safeRole,
           organisationId: typeof raw?.organisationId === 'string' ? raw.organisationId : '',
           organisationName:
@@ -538,7 +624,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         let activeProfile: UserProfile;
         if (!snap.exists()) {
           const newProfile = normalizeUserProfile(undefined, currentUser);
-          await setDoc(profileRef, newProfile).catch((err) =>
+          await setDoc(profileRef, stripUndefined(newProfile)).catch((err) =>
             handleFirestoreError(err, OperationType.CREATE, `users/${currentUser.uid}`)
           );
           const guestOrgId = loadSavedGuestData().organisationId;
@@ -567,10 +653,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
             !storedName ||
             ['tea farmer', 'farmer', 'user'].includes(storedName.toLowerCase());
           const identityPatch: Record<string, unknown> = {};
-          const googlePhotoURL =
-            currentUser.photoURL ||
-            currentUser.providerData.find((provider) => provider.providerId === 'google.com')?.photoURL ||
-            '';
+          const googlePhotoURL = resolveProfilePhotoUrl(currentUser, null);
           if (googlePhotoURL && storedProfile.photoURL !== googlePhotoURL) {
             identityPatch.photoURL = googlePhotoURL;
           }
@@ -589,6 +672,15 @@ function AuthProvider({ children }: { children: ReactNode }) {
               console.warn('Could not backfill Google profile details:', profileErr);
             });
           }
+        }
+
+        if (pendingWelcomeToastRef.current) {
+          pendingWelcomeToastRef.current = false;
+          addToast(
+            'Signed in with Google',
+            `Welcome, ${activeProfile.displayName}!`,
+            'success'
+          );
         }
 
         migrateGuestDataToFirestore(activeProfile)
@@ -613,6 +705,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
             }
           },
           (err) => {
+            if (!auth.currentUser) return;
             handleFirestoreError(err, OperationType.GET, `users/${currentUser.uid}`);
           }
         );
@@ -628,7 +721,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
       unsubAuth();
       if (unsubProfile) unsubProfile();
     };
-  }, []);
+  }, [addToast]);
 
   const applyResolvedLocationToProfile = useCallback(
     (data: WeatherData | null) => {
@@ -759,7 +852,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
   }, [profile, addToast, applyResolvedLocationToProfile]);
 
   const selectDistrictLocation = useCallback(
-    async (district: string) => {
+    async (district: string, opts?: { silent?: boolean }) => {
       if (!profile) return;
       setCoords(null);
       setWeatherLoading(true);
@@ -781,14 +874,17 @@ function AuthProvider({ children }: { children: ReactNode }) {
             });
           } catch (writeErr: any) {
             if (writeErr?.code === 'not-found') {
-              await setDoc(userDocRef, {
-                ...profile,
-                district,
-                location: nextLocation,
-                organisationId: '',
-                organisationName: '',
-                updatedAt: Timestamp.now(),
-              });
+              await setDoc(
+                userDocRef,
+                stripUndefined({
+                  ...profile,
+                  district,
+                  location: nextLocation,
+                  organisationId: '',
+                  organisationName: '',
+                  updatedAt: Timestamp.now(),
+                })
+              );
             } else {
               handleFirestoreError(writeErr, OperationType.UPDATE, `users/${profile.uid}`);
             }
@@ -801,7 +897,9 @@ function AuthProvider({ children }: { children: ReactNode }) {
         );
         const data = await fetchLiveWeather(district, null);
         if (data) setWeather(data);
-        addToast('District Updated', `Showing live conditions for ${nextLocation}.`, 'success');
+        if (!opts?.silent) {
+          addToast('District Updated', `Showing live conditions for ${nextLocation}.`, 'success');
+        }
       } catch (err: any) {
         addToast('Location Update Failed', formatFriendlyFirestoreError(err, 'Unable to switch district.'), 'error');
       } finally {
@@ -979,40 +1077,63 @@ function AuthProvider({ children }: { children: ReactNode }) {
   // the browser blocks popups. Firebase Auth state restores the signed-in user
   // after the redirect and the existing profile listener loads their details.
   const signIn = async () => {
+    if (signingInRef.current) return;
+    signingInRef.current = true;
+    setSigningIn(true);
     setError(null);
+    pendingWelcomeToastRef.current = true;
     try {
       await signInWithPopup(auth, googleProvider);
       // onAuthStateChanged below loads the authenticated user's cloud profile.
     } catch (err: any) {
+      pendingWelcomeToastRef.current = false;
       if (err?.code === 'auth/popup-blocked') {
         try {
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr: any) {
-          const redirectMsg =
-            redirectErr?.code === 'auth/unauthorized-domain'
-              ? `Domain ${window.location.hostname} must be added under Firebase Console → Authentication → Settings → Authorized domains.`
-              : redirectErr?.message || 'Google sign-in redirect could not be started. Please try again.';
-          setError(redirectMsg);
-          addToast('Google Sign-In Failed', redirectMsg, 'error');
+          const redirectMsg = formatGoogleSignInError(redirectErr);
+          if (redirectMsg) {
+            setError(redirectMsg);
+            addToast('Google Sign-In Failed', redirectMsg, 'error');
+          }
           return;
         }
       }
-      const msg =
-        err?.code === 'auth/unauthorized-domain'
-          ? `Domain ${window.location.hostname} must be added under Firebase Console → Authentication → Settings → Authorized domains.`
-          : err?.code === 'auth/popup-closed-by-user'
-          ? 'Google sign-in was closed before it finished. Please try again.'
-          : err?.message || 'Unable to sign in with Google. Please try again.';
-      setError(msg);
-      addToast('Google Sign-In Failed', msg, 'error');
+      const msg = formatGoogleSignInError(err);
+      if (msg) {
+        setError(msg);
+        addToast('Google Sign-In Failed', msg, 'error');
+      }
+    } finally {
+      signingInRef.current = false;
+      setSigningIn(false);
     }
   };
 
-  // Keep the existing Profile action working for all sign-in buttons.
-  const signInRedirect = signIn;
+  // Explicit redirect flow button for browsers that disallow popups cleanly.
+  const signInRedirect = async () => {
+    if (signingInRef.current) return;
+    signingInRef.current = true;
+    setSigningIn(true);
+    setError(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err: any) {
+      const msg = formatGoogleSignInError(err);
+      if (msg) {
+        setError(msg);
+        addToast('Google Sign-In Failed', msg, 'error');
+      }
+    } finally {
+      signingInRef.current = false;
+      setSigningIn(false);
+    }
+  };
 
   const signOut = async () => {
+    pendingWelcomeToastRef.current = false;
+    setError(null);
     if (!auth.currentUser) {
       setProfile(createLocalGuestProfile());
       setWeather(null);
@@ -1031,6 +1152,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         setProfile,
         loading,
         profileLoading,
+        signingIn,
         error,
         isOnline,
         isAnonymous: Boolean(user?.isAnonymous),
@@ -1153,6 +1275,7 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
       },
       (err) => {
         setDataLoading(false);
+        if (!auth.currentUser) return;
         handleFirestoreError(err, OperationType.LIST, 'farms');
       }
     );
@@ -1164,7 +1287,10 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
           sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() } as CropObservation)))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'observations')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'observations');
+      }
     );
 
     const unsubFollowUps = onSnapshot(
@@ -1174,19 +1300,28 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
           sortByCreatedDesc(snap.docs.map((d) => ({ id: d.id, ...d.data() } as FollowUpRecord)))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'followUps')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'followUps');
+      }
     );
 
     const unsubAlerts = onSnapshot(
       query(collection(db, 'alerts'), orderBy('createdAt', 'desc'), limit(25)),
       (snap) => setAlerts(snap.docs.map((d) => ({ id: d.id, ...d.data() } as AlertItem))),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'alerts')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'alerts');
+      }
     );
 
     const unsubOrgs = onSnapshot(
       query(collection(db, 'organisations'), orderBy('name', 'asc')),
       (snap) => setOrganisations(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Organisation))),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'organisations')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'organisations');
+      }
     );
 
     return () => {
@@ -1213,7 +1348,10 @@ function FarmDataProvider({ children }: { children: ReactNode }) {
           const plots = snap.docs.map((d) => ({ id: d.id, ...d.data() } as FarmPlot));
           setPlotsByFarm((prev) => ({ ...prev, [farm.id]: plots }));
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, `farms/${farm.id}/plots`)
+        (err) => {
+          if (!auth.currentUser) return;
+          handleFirestoreError(err, OperationType.LIST, `farms/${farm.id}/plots`);
+        }
       )
     );
 
@@ -1273,7 +1411,7 @@ function HealthRing({ percent }: { percent: number }) {
 // --- Pages ---
 
 function LoginPage() {
-  const { signIn, signInRedirect, loading, error } = useAuth();
+  const { signIn, signInRedirect, loading, signingIn, error } = useAuth();
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
@@ -1305,11 +1443,11 @@ function LoginPage() {
         )}
 
         <div className="space-y-3">
-          <Button size="lg" fullWidth onClick={signIn}>
+          <Button size="lg" fullWidth onClick={signIn} disabled={signingIn}>
             <LogIn size={18} />
-            <span>Continue with Google</span>
+            <span>{signingIn ? 'Signing in...' : 'Continue with Google'}</span>
           </Button>
-          <Button size="md" variant="outline" fullWidth onClick={signInRedirect}>
+          <Button size="md" variant="outline" fullWidth onClick={signInRedirect} disabled={signingIn}>
             Use Redirect Sign-In
           </Button>
         </div>
@@ -1362,17 +1500,13 @@ function HomePage({
 
   // Prefer the live Firebase Auth photo over a potentially stale Firestore
   // copy. Older profiles may contain an expired/broken URL from a previous login.
-  const profilePhotoUrl =
-    user?.photoURL ||
-    user?.providerData?.find((provider) => provider.providerId === 'google.com')?.photoURL ||
-    profile?.photoURL ||
-    '';
+  const profilePhotoUrl = resolveProfilePhotoUrl(user, profile);
 
-  // If the signed-in account supplies a new photo URL, retry it instead of
-  // keeping the initials fallback from a previous failed image request.
+  // If the signed-in account supplies a new photo URL or connectivity recovers,
+  // retry the profile image instead of keeping the initials fallback.
   useEffect(() => {
     setProfileImageFailed(false);
-  }, [profilePhotoUrl]);
+  }, [profilePhotoUrl, isOnline]);
 
   const cropHealthRows = useMemo(() => {
     const scoreFromObs = (list: CropObservation[]): number | null => {
@@ -1508,7 +1642,7 @@ function HomePage({
               type="button"
               onClick={() => navigate('/settings')}
               aria-label="Profile and settings"
-              className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-lime p-[3px] shrink-0 hover:scale-105 active:scale-95 transition-transform cursor-pointer mt-1"
+              className="w-14 h-14 rounded-full bg-lime p-[3px] flex items-center justify-center shrink-0 overflow-hidden hover:scale-105 active:scale-95 transition-transform cursor-pointer mt-1"
             >
               <span className="w-full h-full rounded-full bg-[#111312] text-white font-bold text-sm flex items-center justify-center overflow-hidden">
                 {profilePhotoUrl && !profileImageFailed ? (
@@ -1517,7 +1651,7 @@ function HomePage({
                     alt={safeDisplayName}
                     referrerPolicy="no-referrer"
                     onError={() => setProfileImageFailed(true)}
-                    className="w-full h-full object-cover"
+                    className="block w-full h-full rounded-full object-cover"
                   />
                 ) : (
                   initials || <UserIcon size={18} />
@@ -1916,7 +2050,7 @@ function AlertsPage() {
     message: '',
     type: 'warning' as 'warning' | 'info' | 'danger',
     category: 'Disease' as 'Pest' | 'Disease' | 'Weather' | 'Advisory',
-    region: profile?.district || 'Kabarole',
+    region: profile?.district || 'Kampala',
   });
 
   const canPostAlert = profile?.role === 'org_admin' || profile?.role === 'super_admin';
@@ -1978,7 +2112,14 @@ function AlertsPage() {
           <h1 className="text-2xl font-bold text-text-primary tracking-tight">Alerts & Advisories</h1>
         </div>
         {canPostAlert && (
-          <Button size="sm" onClick={() => setShowCreateModal(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setForm((prev) => ({ ...prev, region: profile?.district || 'Kampala' }));
+              setFormError(null);
+              setShowCreateModal(true);
+            }}
+          >
             <Plus size={16} />
             <span>Post Advisory</span>
           </Button>
@@ -2155,19 +2296,24 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
     profile,
     setProfile,
     isOnline,
-    isAnonymous,
+    weather,
     error: authError,
     pendingOfflineCount,
     syncingOffline,
     syncOfflineQueue,
     clearOfflineQueue,
     selectDistrictLocation,
+    signingIn,
     signIn,
-    signInRedirect,
     signOut,
     addToast,
   } = useAuth();
   const { farms, observations, followUps, alerts, organisations } = useFarmData();
+  const [settingsPhotoFailed, setSettingsPhotoFailed] = useState(false);
+  const settingsPhotoUrl = resolveProfilePhotoUrl(user, profile);
+  useEffect(() => {
+    setSettingsPhotoFailed(false);
+  }, [settingsPhotoUrl, isOnline]);
   // Treat a linked Google identity or a non-anonymous Firebase account as signed in.
   // This also handles Firebase sessions whose isAnonymous flag is stale after provider linking.
   const hasCloudAccount = Boolean(
@@ -2267,8 +2413,8 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
         ...updates,
       });
 
-      if (parsed.district !== profile.district) {
-        await selectDistrictLocation(parsed.district);
+      if (parsed.district !== profile.district || weather?.locationSource === 'gps') {
+        await selectDistrictLocation(parsed.district, { silent: true });
       }
 
       if (auth.currentUser && profile.uid !== 'guest-local') {
@@ -2328,23 +2474,46 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
       {/* Account Summary Card */}
       <Card className="p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg font-bold text-text-primary">{profile.displayName || 'Tea Farmer'}</h2>
-              <Badge variant="success">{(profile.role || 'farmer').replace(/_/g, ' ')}</Badge>
-              {(!hasCloudAccount) ? (
-                <Badge variant="neutral">Browser Bucket</Badge>
-              ) : (
-                <Badge variant="info">Google Synced</Badge>
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 rounded-full bg-lime p-[2.5px] flex items-center justify-center shrink-0 overflow-hidden">
+              <div className="w-full h-full rounded-full bg-[#111312] text-white font-bold text-sm flex items-center justify-center overflow-hidden">
+                {settingsPhotoUrl && !settingsPhotoFailed ? (
+                  <img
+                    src={settingsPhotoUrl}
+                    alt={profile.displayName || 'Profile'}
+                    referrerPolicy="no-referrer"
+                    onError={() => setSettingsPhotoFailed(true)}
+                    className="block w-full h-full rounded-full object-cover"
+                  />
+                ) : (
+                  (profile.displayName || 'TF')
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .map((part) => part[0])
+                    .join('')
+                    .slice(0, 2)
+                    .toUpperCase() || <UserIcon size={18} />
+                )}
+              </div>
+            </div>
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-lg font-bold text-text-primary">{profile.displayName || 'Tea Farmer'}</h2>
+                <Badge variant="success">{(profile.role || 'farmer').replace(/_/g, ' ')}</Badge>
+                {(!hasCloudAccount) ? (
+                  <Badge variant="neutral">Browser Bucket</Badge>
+                ) : (
+                  <Badge variant="info">Google Synced</Badge>
+                )}
+              </div>
+              <p className="text-xs text-muted truncate">
+                {profile.email ? `${profile.email} · ` : ''}
+                {profile.district || 'Kampala'}, Uganda
+              </p>
+              {profile.organisationName && (
+                <p className="text-xs font-semibold text-primary">{profile.organisationName}</p>
               )}
             </div>
-            <p className="text-xs text-muted truncate">
-              {profile.email ? `${profile.email} · ` : ''}
-              {profile.district || 'Kampala'}, Uganda
-            </p>
-            {profile.organisationName && (
-              <p className="text-xs font-semibold text-primary">{profile.organisationName}</p>
-            )}
           </div>
 
           <div className="flex gap-2.5 text-center">
@@ -2369,12 +2538,9 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
               {authError && <p className="text-xs font-semibold text-danger pt-1">{authError}</p>}
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Button size="sm" variant="lime" onClick={signIn}>
+              <Button size="sm" variant="lime" onClick={signIn} disabled={signingIn}>
                 <LogIn size={14} />
-                <span>Continue with Google</span>
-              </Button>
-              <Button size="sm" variant="outline" onClick={signInRedirect}>
-                Redirect
+                <span>{signingIn ? 'Signing in...' : 'Continue with Google'}</span>
               </Button>
             </div>
           </div>
@@ -2731,15 +2897,15 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
           <Sparkles size={16} />
           <span>View App Walkthrough</span>
         </Button>
-        {user && !isAnonymous ? (
+        {hasCloudAccount ? (
           <Button variant="danger" fullWidth onClick={signOut}>
             <LogOut size={16} />
             <span>Sign Out</span>
           </Button>
         ) : (
-          <Button variant="lime" fullWidth onClick={signIn}>
+          <Button variant="lime" fullWidth onClick={signIn} disabled={signingIn}>
             <LogIn size={16} />
-            <span>Sign in with Google</span>
+            <span>{signingIn ? 'Signing in...' : 'Sign in with Google'}</span>
           </Button>
         )}
       </div>
@@ -2752,7 +2918,7 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
 function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, profile, setProfile, loading, profileLoading, error, isOnline, weather, signIn, syncOfflineQueue } =
+  const { user, profile, setProfile, loading, profileLoading, signingIn, error, isOnline, weather, signIn, signOut, syncOfflineQueue } =
     useAuth();
   const { farms, plotsByFarm, observations, followUps, alerts, organisations } = useFarmData();
 
@@ -2763,15 +2929,11 @@ function AppShell() {
         Boolean(user.email) ||
         user.providerData.some((provider) => provider.providerId === 'google.com'))
   );
-  const shellProfilePhotoUrl =
-    user?.photoURL ||
-    user?.providerData?.find((provider) => provider.providerId === 'google.com')?.photoURL ||
-    profile?.photoURL ||
-    '';
+  const shellProfilePhotoUrl = resolveProfilePhotoUrl(user, profile);
 
   useEffect(() => {
     setShellProfileImageFailed(false);
-  }, [shellProfilePhotoUrl]);
+  }, [shellProfilePhotoUrl, isOnline]);
 
   const [showOnboarding, setShowOnboarding] = useState(
     () => localStorage.getItem('chaiq_onboarding_done') !== 'true'
@@ -2795,9 +2957,16 @@ function AppShell() {
         <Card className="p-6 max-w-sm space-y-3">
           <p className="text-sm font-bold text-text-primary">Initializing Account</p>
           <p className="text-xs text-muted">{error || 'Waiting for your profile record to sync.'}</p>
-          <Button size="sm" onClick={() => window.location.reload()}>
-            Retry
-          </Button>
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <Button size="sm" onClick={() => window.location.reload()}>
+              Retry
+            </Button>
+            {user && (
+              <Button size="sm" variant="outline" onClick={signOut}>
+                Sign Out
+              </Button>
+            )}
+          </div>
         </Card>
       </div>
     );
@@ -2874,14 +3043,15 @@ function AppShell() {
               <span>Offline</span>
             </span>
           )}
-          {(!user || user.isAnonymous) && (
+          {!hasCloudAccount && (
             <button
               type="button"
               onClick={signIn}
-              className="h-8 px-2.5 rounded-full bg-lime text-[#111312] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-lime-hover"
+              disabled={signingIn}
+              className="h-8 px-2.5 rounded-full bg-lime text-[#111312] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-lime-hover disabled:opacity-60"
             >
               <LogIn size={12} />
-              <span>Google</span>
+              <span>{signingIn ? '...' : 'Google'}</span>
             </button>
           )}
           <ThemeToggleButton className="w-9 h-9" />
@@ -2973,9 +3143,9 @@ function AppShell() {
           <div className="flex items-center gap-2.5 shrink-0">
             <ThemeToggleButton />
             {!hasCloudAccount ? (
-              <Button size="sm" variant="outline" onClick={signIn}>
+              <Button size="sm" variant="outline" onClick={signIn} disabled={signingIn}>
                 <LogIn size={14} />
-                <span>Sign in with Google</span>
+                <span>{signingIn ? 'Signing in...' : 'Sign in with Google'}</span>
               </Button>
             ) : (
               <button

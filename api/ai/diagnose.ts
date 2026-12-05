@@ -34,7 +34,14 @@ const outputSchema = {
   required: ['diseaseName', 'isHealthy', 'affectedArea', 'cause', 'confidence', 'severity', 'recommendedAction', 'treatmentSteps', 'followUpDays'],
 };
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY || '',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
 
 export default async function handler(req: Req, res: Res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -88,9 +95,9 @@ Return JSON with:
 - recommendedAction: 1-2 natural, practical sentences in the requested language
 - treatmentSteps: 3-5 specific, safe field steps in the requested language, suitable for Ugandan tea farmers
 - followUpDays: integer days until re-inspection (7 High, 14 Medium, 21 Low)
-If the image is unclear or not a tea plant, clearly say in the requested language that a reliable tea diagnosis cannot be made, set confidence low, and do not recommend a chemical treatment. Never invent symptoms, local terminology, pesticide names, or dosages. For chemical use, advise following the product label and local agricultural extension guidance. Before returning JSON, silently proofread every farmer-facing field for natural grammar, correct local-language usage, clarity, and consistency; rewrite any awkward or mixed-language phrasing. Do not expose this proofreading step.`; 
+If the image is unclear or not a tea plant, clearly say in the requested language that a reliable tea diagnosis cannot be made, set confidence low, and do not recommend a chemical treatment. Never invent symptoms, local terminology, pesticide names, or dosages. For chemical use, advise following the product label and local agricultural extension guidance. Before returning JSON, silently proofread every farmer-facing field for natural grammar, correct local-language usage, clarity, and consistency; rewrite any awkward or mixed-language phrasing. Do not expose this proofreading step.`;
 
-    const models = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+    const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-neon'];
     let response: any = null;
     let lastError: any = null;
 
@@ -128,13 +135,13 @@ If the image is unclear or not a tea plant, clearly say in the requested languag
       : [];
 
     return res.status(200).json({
-      diseaseName: String(result.diseaseName || 'Tea Leaf Observation').slice(0, 120),
+      diseaseName: String(result.diseaseName || 'Tea Leaf Observation').trim().slice(0, 120) || 'Tea Leaf Observation',
       isHealthy: result.isHealthy === true,
-      affectedArea: String(result.affectedArea || 'Foliage').slice(0, 100),
-      cause: String(result.cause || 'Uncertain').slice(0, 100),
+      affectedArea: String(result.affectedArea || 'Foliage').trim().slice(0, 100) || 'Foliage',
+      cause: String(result.cause || 'Uncertain').trim().slice(0, 100) || 'Uncertain',
       confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(100, Math.round(confidence))) : 75,
       severity,
-      recommendedAction: String(result.recommendedAction || 'Inspect nearby tea bushes and monitor for changes.').slice(0, 600),
+      recommendedAction: String(result.recommendedAction || 'Inspect nearby tea bushes and monitor for changes.').trim().slice(0, 600) || 'Inspect nearby tea bushes and monitor for changes.',
       treatmentSteps: steps.length ? steps : ['Inspect affected tea bushes closely and monitor nearby plants.'],
       followUpDays: Number.isFinite(followUpDays) ? Math.max(1, Math.min(60, Math.round(followUpDays))) : (severity === 'High' ? 7 : severity === 'Medium' ? 14 : 21),
     });

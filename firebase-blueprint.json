@@ -8,6 +8,7 @@
         "uid": { "type": "string", "description": "Firebase Auth UID", "maxLength": 128 },
         "displayName": { "type": "string", "description": "Full name", "maxLength": 100 },
         "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
         "phone": { "type": "string", "description": "Uganda mobile number", "maxLength": 30 },
         "role": { "type": "string", "enum": ["farmer", "field_officer", "org_admin", "super_admin"] },
         "organisationId": { "type": "string", "description": "Affiliated organisation ID", "maxLength": 128 },

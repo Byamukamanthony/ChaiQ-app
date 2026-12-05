@@ -223,6 +223,7 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
   }, [photoPreviewUrl]);
 
   const handleGoogleSignIn = async () => {
+    if (signingIn) return;
     setSigningIn(true);
     setBannerError(null);
     setError(null);
@@ -231,6 +232,9 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
       setSuccessMsg('Signed in with Google. Community listings and photo buckets enabled.');
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
+      if (err?.code === 'auth/cancelled-popup-request') {
+        return;
+      }
       if (err?.code === 'auth/popup-blocked') {
         try {
           await signInWithRedirect(auth, googleProvider);
@@ -242,6 +246,10 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
         const msg =
           err?.code === 'auth/unauthorized-domain'
             ? `Domain ${window.location.hostname} must be added to Firebase Console → Authentication → Settings → Authorized domains.`
+            : err?.code === 'auth/operation-not-allowed'
+            ? 'Google Sign-In is disabled in Firebase Console. Enable Google under Authentication → Sign-in method.'
+            : err?.code === 'auth/network-request-failed'
+            ? 'Network error while signing in with Google. Check your connection and retry.'
             : err?.message || 'Unable to sign in with Google.';
         setBannerError(msg);
       }
@@ -758,6 +766,10 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
                         src={listing.imageUrl}
                         alt={listing.title}
                         referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const fb = inferMarketplaceImage(listing.title, listing.category);
+                          if (e.currentTarget.src !== fb) e.currentTarget.src = fb;
+                        }}
                         className="w-full h-full object-cover"
                       />
                     </div>
@@ -880,6 +892,10 @@ const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict =
                 src={selectedListing.imageUrl}
                 alt={selectedListing.title}
                 referrerPolicy="no-referrer"
+                onError={(e) => {
+                  const fb = inferMarketplaceImage(selectedListing.title, selectedListing.category);
+                  if (e.currentTarget.src !== fb) e.currentTarget.src = fb;
+                }}
                 className="w-full h-40 object-cover rounded-xl"
               />
             )}

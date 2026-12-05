@@ -9,11 +9,28 @@ type Res = {
 };
 
 const inputSchema = z.object({
-  text: z.string().trim().min(1).max(5000),
+  text: z.string().trim().min(1).max(4000),
   language: z.enum(['English', 'Luganda', 'Runyankore', 'Swahili']).default('English'),
 });
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY || '',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+const ttsAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY || '',
+  apiVersion: 'v1beta',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
 
 export default async function handler(req: Req, res: Res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -34,35 +51,59 @@ export default async function handler(req: Req, res: Res) {
 
   try {
     const { text, language } = parsed.data;
+    let spokenScript = text;
+
+    if (language !== 'English') {
+      const translationPrompt = `Ensure the following tea farming treatment guidance is written naturally in ${language} for a Ugandan tea farmer. If it is not already in ${language}, translate it accurately; if it is already in ${language}, keep it natural and clear for spoken delivery (max 160 words). Return only the spoken text.\n\n${text}`;
+      for (const modelName of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
+        try {
+          const translation = await ai.models.generateContent({
+            model: modelName,
+            contents: translationPrompt,
+          });
+          if (translation.text?.trim()) {
+            spokenScript = translation.text.trim();
+            break;
+          }
+        } catch {
+          // Try fallback translation model
+        }
+      }
+    }
+
     const languageStyle: Record<string, string> = {
       English: 'Speak clearly and naturally in English.',
       Luganda: 'Use natural Luganda (Ganda) pronunciation.',
-      Runyankore: 'Use Runyankore pronunciation from western Uganda where supported.',
+      Runyankore: 'Use natural Runyankore pronunciation from western Uganda.',
       Swahili: 'Use natural East African Kiswahili pronunciation.',
     };
 
-    // Gemini 3.8 TTS uses the Interactions API. TTS input is a verbatim transcript:
-    // language translation is handled by diagnosis localization before this endpoint.
-    const interaction = await ai.interactions.create({
+    const ttsResponse = await ttsAi.models.generateContent({
       model: 'gemini-3.8-flash-lite-tts',
-      input: [{
-        type: 'user_input',
-        content: [{
-          type: 'text',
-          text,
-          annotations: [{
-            type: 'speech_metadata',
-            style: `Calm, clear, reassuring voice at a moderate pace. ${languageStyle[language]}`,
-          }],
-        }],
-      }],
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: [{ voice: 'Kore' }],
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: spokenScript,
+              speechMetadata: {
+                style: `Warm, clear, reassuring agricultural extension advisor. ${languageStyle[language]}`,
+              },
+            },
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Kore' },
+          },
+        },
       },
     });
 
-    const audioBase64 = interaction.output_audio?.data;
+    const audioBase64 = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!audioBase64) {
       throw new Error('The voice model returned no audio data.');
     }
@@ -70,6 +111,7 @@ export default async function handler(req: Req, res: Res) {
     return res.status(200).json({
       audioBase64,
       mimeType: 'audio/wav',
+      translatedText: spokenScript,
     });
   } catch (error: any) {
     console.error('[tts] Speech generation failed:', error);

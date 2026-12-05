@@ -55,6 +55,7 @@ export default function ScanView({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCacheRef = useRef<Record<string, string>>({});
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
@@ -100,6 +101,11 @@ export default function ScanView({
         audioRef.current.pause();
         audioRef.current = null;
       }
+      Object.values(audioCacheRef.current).forEach((url) => URL.revokeObjectURL(url));
+      audioCacheRef.current = {};
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
   }, []);
 
@@ -124,10 +130,15 @@ export default function ScanView({
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
-          audio: false,
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -213,6 +224,7 @@ export default function ScanView({
         plotId: plot?.id,
         plotName: plot?.name,
         notes: notes.trim() || undefined,
+        language: selectedLang,
       });
 
       if ('observation' in outcome) {
@@ -266,29 +278,79 @@ export default function ScanView({
 
   const handleSpeak = async () => {
     if (!result) return;
-    if (isSpeaking && audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
+    if (isSpeaking) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
       setIsSpeaking(false);
       return;
     }
     if (isLoadingAudio) return;
 
+    const cacheKey = `${result.id || result.diseaseName}:${selectedLang}`;
+    const audioEl = audioRef.current || new Audio();
+    audioEl.preload = 'auto';
+    audioRef.current = audioEl;
+
+    const steps = Array.isArray(result.treatmentSteps) ? result.treatmentSteps : [];
+    const summaryText =
+      selectedLang === 'English'
+        ? `Diagnosis: ${result.diseaseName}. Severity: ${result.severity}. ${
+            result.recommendedAction || ''
+          }${steps.length ? ` Treatment steps: ${steps.join('. ')}` : ''}`
+        : `${result.diseaseName}. ${result.recommendedAction || ''}${
+            steps.length ? `. ${steps.join('. ')}` : ''
+          }`;
+    const cleanScript = summaryText.trim().slice(0, 3800);
+
     setIsLoadingAudio(true);
     setError(null);
     try {
-      const summaryText = `Diagnosis: ${result.diseaseName}. Severity: ${result.severity}. ${
-        result.recommendedAction || ''
-      } Treatment steps: ${result.treatmentSteps.join('. ')}`;
+      let objectUrl = audioCacheRef.current[cacheKey];
+      if (!objectUrl) {
+        const { audioBase64, mimeType } = await requestTtsAudio(cleanScript, selectedLang);
+        const binary = atob(audioBase64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
+        objectUrl = URL.createObjectURL(blob);
+        audioCacheRef.current[cacheKey] = objectUrl;
+      }
 
-      const { audioBase64, mimeType } = await requestTtsAudio(summaryText, selectedLang);
-      const audio = new Audio(`data:${mimeType};base64,${audioBase64}`);
-      audioRef.current = audio;
-      audio.onended = () => setIsSpeaking(false);
-      audio.onerror = () => setIsSpeaking(false);
+      audioEl.pause();
+      audioEl.src = objectUrl;
+      audioEl.currentTime = 0;
+      audioEl.onended = () => setIsSpeaking(false);
+      audioEl.onerror = () => {
+        setIsSpeaking(false);
+        setError('Unable to play the audio clip on this device.');
+      };
       setIsSpeaking(true);
-      await audio.play();
+      await audioEl.play();
     } catch (err: any) {
+      // Fallback to built-in browser speech synthesis if server TTS or audio autoplay is unavailable
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window && cleanScript) {
+        try {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(cleanScript);
+          utterance.onend = () => setIsSpeaking(false);
+          utterance.onerror = () => {
+            setIsSpeaking(false);
+            setError(err?.message || 'Unable to play voice guidance.');
+          };
+          setIsSpeaking(true);
+          window.speechSynthesis.speak(utterance);
+          return;
+        } catch {
+          // Fall through to surface error
+        }
+      }
       setError(err?.message || 'Unable to play voice guidance.');
       setIsSpeaking(false);
     } finally {
@@ -299,7 +361,10 @@ export default function ScanView({
   const resetForNewScan = () => {
     if (audioRef.current) {
       audioRef.current.pause();
-      audioRef.current = null;
+      audioRef.current.currentTime = 0;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
     setResult(null);
@@ -432,13 +497,22 @@ export default function ScanView({
               <span>{error}</span>
             </div>
             {lastFile && !isAnalyzing && (
-              <button
-                type="button"
-                onClick={() => processFile(lastFile)}
-                className="px-3 py-1.5 rounded-full bg-[#111312] text-white dark:bg-lime dark:text-[#111312] text-xs font-bold cursor-pointer shrink-0"
-              >
-                Retry Scan
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => processFile(lastFile)}
+                  className="px-3 py-1.5 rounded-full bg-[#111312] text-white dark:bg-lime dark:text-[#111312] text-xs font-bold cursor-pointer"
+                >
+                  Retry Scan
+                </button>
+                <button
+                  type="button"
+                  onClick={resetForNewScan}
+                  className="px-3 py-1.5 rounded-full border border-rose-300 dark:border-rose-700 text-xs font-semibold cursor-pointer"
+                >
+                  Retake
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -503,15 +577,32 @@ export default function ScanView({
               </div>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-text-secondary">Field Notes (Optional)</label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="e.g. Yellow blisters spotted after morning mist"
-                className="w-full min-h-[42px] bg-background border border-border rounded-xl px-3.5 text-sm text-text-primary placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1 sm:col-span-2">
+                <label className="text-xs font-semibold text-text-secondary">Field Notes (Optional)</label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="e.g. Yellow blisters spotted after morning mist"
+                  className="w-full min-h-[42px] bg-background border border-border rounded-xl px-3.5 text-sm text-text-primary placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-text-secondary">Diagnosis &amp; Voice Language</label>
+                <select
+                  aria-label="Diagnosis and voice language"
+                  value={selectedLang}
+                  onChange={(e) => setSelectedLang(e.target.value as SupportedLanguage)}
+                  className="w-full min-h-[42px] bg-background border border-border rounded-xl px-3 text-sm font-medium text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+                >
+                  {SUPPORTED_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.name}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 pt-1">

@@ -80,6 +80,7 @@ service cloud.firestore {
               (data.email == '' && isSignedIn() &&
                request.auth.token.firebase.sign_in_provider == 'anonymous')) &&
              data.role in ['farmer', 'field_officer', 'org_admin', 'super_admin'] &&
+             isOptionalString(data, 'photoURL', 1000) &&
              isOptionalString(data, 'phone', 30) &&
              isOptionalString(data, 'organisationId', 128) &&
              isOptionalString(data, 'organisationName', 120) &&
@@ -290,8 +291,10 @@ service cloud.firestore {
           incoming().role == existing().role &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'phone', 'district', 'subCounty', 'location',
-            'preferredLanguage', 'organisationId', 'organisationName', 'updatedAt', 'farmHealth'
+            'preferredLanguage', 'organisationId', 'organisationName', 'updatedAt', 'farmHealth',
+            'photoURL', 'email'
           ]) &&
+          (!('email' in incoming().diff(existing()).affectedKeys()) || incoming().email == request.auth.token.email) &&
           (incoming().organisationId == existing().organisationId || existing().role == 'farmer')
         ) ||
         (existing().organisationId != null && isOrgAdmin(existing().organisationId) &&

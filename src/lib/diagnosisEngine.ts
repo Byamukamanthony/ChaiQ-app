@@ -14,6 +14,7 @@ import {
   CropObservation,
   FollowUpRecord,
   SeverityLevel,
+  SupportedLanguage,
   UserProfile,
 } from '../types/agritech';
 
@@ -24,6 +25,7 @@ export interface DiagnoseContext {
   plotId?: string;
   plotName?: string;
   notes?: string;
+  language?: SupportedLanguage;
 }
 
 export interface CompressedImagePayload {
@@ -136,7 +138,7 @@ export async function analyzeAndSaveObservation(
       farmName: ctx.farmName,
       plotName: ctx.plotName,
       notes: ctx.notes,
-      language: ctx.profile.preferredLanguage || 'English',
+      language: ctx.language || ctx.profile.preferredLanguage || 'English',
     }),
   });
 
