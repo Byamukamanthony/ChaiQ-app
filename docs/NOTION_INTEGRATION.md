@@ -1,4 +1,4 @@
-# ChaiQ Connect — Notion API integration
+# ChaiQ AgriTech — Notion API integration
 
 This document describes the Notion integration for ChaiQ. It intentionally contains no credentials, farmer personal data, or live data source identifiers.
 
