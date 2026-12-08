@@ -83,7 +83,7 @@ export default async function handler(req: Req, res: Res) {
 
     if (recordType === 'case') {
       const dataSourceId = process.env.NOTION_CASES_DATA_SOURCE_ID;
-      if (!dataSourceId) return res.status(503).json({ error: 'NOTION_CASES_DATABASE_ID is not configured.' });
+      if (!dataSourceId) return res.status(503).json({ error: 'NOTION_CASES_DATA_SOURCE_ID is not configured.' });
       const observation = record.observationId
         ? await getFirestoreDocument('observations', String(record.observationId), token) || {}
         : {};
@@ -117,13 +117,13 @@ export default async function handler(req: Req, res: Res) {
         'ChaiQ Record URL': { url: 'https://chaiq-app.vercel.app' },
       });
     } else {
-      const databaseId = process.env.NOTION_FOLLOWUPS_DATA_SOURCE_ID;
-      if (!databaseId) return res.status(503).json({ error: 'NOTION_FOLLOWUPS_DATABASE_ID is not configured.' });
+      const dataSourceId = process.env.NOTION_FOLLOWUPS_DATA_SOURCE_ID;
+      if (!dataSourceId) return res.status(503).json({ error: 'NOTION_FOLLOWUPS_DATA_SOURCE_ID is not configured.' });
       const isVisit = recordType === 'fieldVisit';
       const followUpId = isVisit ? `visit-${recordId}` : recordId;
       const dueDate = isVisit ? record.visitDate : record.dueDate;
       const status = isVisit ? (record.followUpRequired ? 'In Progress' : 'Completed') : (record.outcome === 'Resolved' ? 'Completed' : 'In Progress');
-      page = await upsertNotionPage(databaseId, 'Follow-up ID', followUpId, {
+      page = await upsertNotionPage(dataSourceId, 'Follow-up ID', followUpId, {
         Name: titleProperty(isVisit
           ? `Field visit — ${dueDate || privateReference(recordId, 'VISIT')}`
           : `Follow-up — ${redactContactDetails(record.diseaseName || 'Crop health', 100)} — ${privateReference(recordId, 'FOLLOWUP')}`),
