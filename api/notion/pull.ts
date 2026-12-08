@@ -1,7 +1,7 @@
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
-import z from 'zod';
+import { z } from 'zod';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import { getPlainText, notionDatabaseId, queryNotionDatabase } from '../_lib/notion';
 
