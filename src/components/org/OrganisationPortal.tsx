@@ -818,7 +818,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
                 <h2 className="text-base font-bold text-text-primary">Crop-Health Case Management</h2>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button size="sm" variant="outline" onClick={async () => {
-                    const targets = filteredCases.filter((item) => item.notionPageId || item.notionSyncStatus === "synced");
+                    const targets = filteredCases;
                     if (targets.length === 0) {
                       setFeedback({ type: "error", message: "No linked Notion cases yet. Save or update a case first to create its Notion record." });
                       return;
