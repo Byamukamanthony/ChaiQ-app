@@ -16,10 +16,10 @@ Configure these in the Vercel project under Project → Settings → Environment
 
 - `NOTION_API_KEY`: Internal integration secret from Notion. Server-only. Never prefix with `VITE_` or `NEXT_PUBLIC_`.
 - `NOTION_CASES_DATA_SOURCE_ID`: Farmer Cases data source ID.
-- `NOTION_FOLLOWUPS_DATA_SOURCE_ID`: Field Follow-ups database ID.
+- `NOTION_FOLLOWUPS_DATA_SOURCE_ID`: Field Follow-ups data source ID.
 - `NOTION_KNOWLEDGE_DATA_SOURCE_ID`: Agricultural Knowledge database ID.
 
-The data source IDs are available from each database's data source details. Do not copy them into public documentation or commit live values to source control. Do not copy them into public slides or commit live values to source control.
+The data source IDs are configured as encrypted Vercel environment variables and are not committed to source control.
 
 ## Notion setup
 
@@ -27,8 +27,8 @@ The data source IDs are available from each database's data source details. Do n
 2. Give the integration read/write content capabilities required for the databases.
 3. Open each ChaiQ database in Notion and add the integration through its Connections menu.
 4. Copy the integration secret directly into Vercel's encrypted environment-variable form. Do not send it in chat, email, screenshots, GitHub issues or source files.
-5. Add the three database identifiers to Vercel as server-side environment variables.
-6. Redeploy a Preview deployment and test before promoting to Production.
+5. The three data source ID variables are already configured in Vercel for Preview and Production.
+6. Add `NOTION_API_KEY` as an encrypted server-side variable, redeploy Preview and test before promoting to Production.
 
 The ChatGPT Notion connector is not the same credential as the Notion API integration used by the ChaiQ server. This integration uses Notion API version 2026-03-11 and the data-sources endpoints.
 
