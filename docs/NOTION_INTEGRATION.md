@@ -8,7 +8,7 @@ This document describes the Notion integration for ChaiQ. It intentionally conta
 - Notion is the extension-service coordination and curated agricultural-knowledge workspace.
 - The browser calls authenticated ChaiQ API routes with the signed-in Firebase ID token.
 - Server routes verify the Firebase token, read/write Firestore through the caller's token (so deployed Firestore Security Rules still apply), and call the Notion API with a server-only integration secret.
-- Notion sync is best-effort. A Notion outage must not block a farmer's core ChaiQ save operation.
+- Notion sync is best-effort. A Notion outage must not block a farmer's core ChaiQ save operation. Failed attempts are logged, and idempotent upserts avoid duplicate pages when a record is synced again; a durable background retry queue is not yet implemented.
 
 ## Server environment variables
 
@@ -75,4 +75,4 @@ Use a dedicated synthetic demo account and a synthetic tea observation.
 
 ## Release gate
 
-Do not merge or promote to Production until the CI type-check/build passes and the end-to-end test checklist succeeds against a Vercel Preview deployment. A successful Vercel status check alone does not prove that Notion authentication, Firestore permissions and bidirectional case updates work together.
+Do not declare the Notion integration operational in Production until the CI type-check/build passes and the end-to-end test checklist succeeds against a Vercel Preview deployment. A successful Vercel status check alone does not prove that Notion authentication, Firestore permissions and bidirectional case updates work together.
