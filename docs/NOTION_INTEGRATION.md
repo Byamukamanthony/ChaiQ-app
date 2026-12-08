@@ -17,7 +17,7 @@ Configure these in the Vercel project under Project → Settings → Environment
 - `NOTION_API_KEY`: Internal integration secret from Notion. Server-only. Never prefix with `VITE_` or `NEXT_PUBLIC_`.
 - `NOTION_CASES_DATA_SOURCE_ID`: Farmer Cases data source ID.
 - `NOTION_FOLLOWUPS_DATA_SOURCE_ID`: Field Follow-ups data source ID.
-- `NOTION_KNOWLEDGE_DATA_SOURCE_ID`: Agricultural Knowledge database ID.
+- `NOTION_KNOWLEDGE_DATA_SOURCE_ID`: Agricultural Knowledge data source ID.
 
 The data source IDs are configured as encrypted Vercel environment variables and are not committed to source control.
 
