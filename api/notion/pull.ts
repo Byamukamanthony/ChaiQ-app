@@ -1,16 +1,15 @@
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+import { getFirestoreDocument, patchFirestoreDocument } from '../_lib/firestoreRest';
 import { getPlainText, notionDatabaseId, queryNotionDatabase } from '../_lib/notion';
 
 type Req = { method?: string; headers: Record<string, string | string[] | undefined>; body?: unknown };
 type Res = { status: (code: number) => Res; setHeader: (name: string, value: string) => void; json: (body: unknown) => void };
 
 const app = getApps().length ? getApp() : initializeApp({ projectId: firebaseConfig.projectId });
-const auth = getAuth(app);
-const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const adminAuth = getAuth(app);
 const schema = z.object({ caseId: z.string().min(1).max(160) });
 
 export default async function handler(req: Req, res: Res) {
@@ -25,21 +24,20 @@ export default async function handler(req: Req, res: Res) {
   const header = req.headers.authorization;
   const value = Array.isArray(header) ? header[0] : header;
   if (typeof value !== 'string' || !value.startsWith('Bearer ')) return res.status(401).json({ error: 'Authentication required.' });
+  const token = value.slice(7);
 
   let uid = '';
-  try { uid = (await auth.verifyIdToken(value.slice(7))).uid; }
+  try { uid = (await adminAuth.verifyIdToken(token)).uid; }
   catch { return res.status(401).json({ error: 'Invalid or expired session.' }); }
 
-  const actorSnap = await db.collection('users').doc(uid).get();
-  const actor = actorSnap.data() || {};
+  const actor = await getFirestoreDocument('users', uid, token);
+  if (!actor) return res.status(403).json({ error: 'A ChaiQ user profile is required.' });
   if (!['field_officer', 'org_admin', 'super_admin'].includes(String(actor.role || ''))) {
     return res.status(403).json({ error: 'Only authorised extension officers can pull Notion case updates.' });
   }
 
-  const caseRef = db.collection('cases').doc(parsed.data.caseId);
-  const caseSnap = await caseRef.get();
-  if (!caseSnap.exists) return res.status(404).json({ error: 'ChaiQ case not found.' });
-  const current = caseSnap.data() || {};
+  const current = await getFirestoreDocument('cases', parsed.data.caseId, token);
+  if (!current) return res.status(404).json({ error: 'ChaiQ case not found or access is not permitted.' });
   if (actor.role !== 'super_admin' && (!actor.organisationId || !current.organisationId || actor.organisationId !== current.organisationId)) {
     return res.status(403).json({ error: 'This case belongs to a different organisation.' });
   }
@@ -62,7 +60,7 @@ export default async function handler(req: Req, res: Res) {
       notionPageUrl: page.url,
       notionPageLastEditedAt: page.last_edited_time || null,
       notionSyncStatus: 'synced',
-      notionPulledAt: FieldValue.serverTimestamp(),
+      notionPulledAt: new Date().toISOString(),
     };
     if (allowed.includes(status)) updates.status = status;
     const assignedOfficerName = getPlainText(p['Assigned Officer']);
@@ -72,7 +70,7 @@ export default async function handler(req: Req, res: Res) {
     const reviewed = p['Last Reviewed']?.date?.start;
     if (reviewed) updates.lastNotionReviewedAt = reviewed;
 
-    await caseRef.set(updates, { merge: true });
+    await patchFirestoreDocument('cases', parsed.data.caseId, updates, token);
     return res.status(200).json({
       ok: true,
       caseId: parsed.data.caseId,
