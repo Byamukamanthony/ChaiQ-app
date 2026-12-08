@@ -40,7 +40,7 @@ export default async function handler(req: Req, res: Res) {
   const caseSnap = await caseRef.get();
   if (!caseSnap.exists) return res.status(404).json({ error: 'ChaiQ case not found.' });
   const current = caseSnap.data() || {};
-  if (actor.role !== 'super_admin' && actor.organisationId !== current.organisationId) {
+  if (actor.role !== 'super_admin' && (!actor.organisationId || !current.organisationId || actor.organisationId !== current.organisationId)) {
     return res.status(403).json({ error: 'This case belongs to a different organisation.' });
   }
 
