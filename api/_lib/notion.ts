@@ -1,9 +1,9 @@
-const NOTION_VERSION = '2022-06-28';
+const NOTION_VERSION = '2026-03-11';
 const NOTION_API_BASE = 'https://api.notion.com/v1';
 
 type JsonRecord = Record<string, any>;
 
-export function notionDatabaseId(value: string | undefined): string {
+export function notionDataSourceId(value: string | undefined): string {
   return String(value || '').replace(/[^a-fA-F0-9]/g, '');
 }
 
@@ -80,10 +80,10 @@ export async function upsertNotionPage(
   keyValue: string,
   properties: JsonRecord
 ): Promise<{ id: string; url: string; last_edited_time?: string }> {
-  const database = notionDatabaseId(databaseId);
-  if (!database) throw new Error('The required Notion database ID is not configured.');
+  const dataSource = notionDataSourceId(databaseId);
+  if (!dataSource) throw new Error('The required Notion data source ID is not configured.');
 
-  const query = await notionRequest<JsonRecord>(`databases/${database}/query`, 'POST', {
+  const query = await notionRequest<JsonRecord>(`data_sources/${dataSource}/query`, 'POST', {
     page_size: 1,
     filter: { property: keyProperty, rich_text: { equals: keyValue } },
   });
@@ -91,17 +91,17 @@ export async function upsertNotionPage(
   const page = existing
     ? await notionRequest<JsonRecord>(`pages/${existing.id}`, 'PATCH', { properties })
     : await notionRequest<JsonRecord>('pages', 'POST', {
-        parent: { database_id: database },
+        parent: { type: 'data_source_id', data_source_id: dataSource },
         properties,
       });
 
   return { id: page.id, url: page.url, last_edited_time: page.last_edited_time };
 }
 
-export async function queryNotionDatabase(databaseId: string, body: JsonRecord = {}) {
-  const database = notionDatabaseId(databaseId);
-  if (!database) throw new Error('The required Notion database ID is not configured.');
-  return notionRequest<JsonRecord>(`databases/${database}/query`, 'POST', body);
+export async function queryNotionDataSource(dataSourceId: string, body: JsonRecord = {}) {
+  const dataSource = notionDataSourceId(dataSourceId);
+  if (!dataSource) throw new Error('The required Notion data source ID is not configured.');
+  return notionRequest<JsonRecord>(`data_sources/${dataSource}/query`, 'POST', body);
 }
 
 export function getPlainText(property: any): string {
@@ -112,10 +112,10 @@ export function getPlainText(property: any): string {
 }
 
 export async function getVerifiedTeaGuidance(limit = 8): Promise<Array<{ topic: string; guidance: string; source: string; sourceUrl: string }>> {
-  const databaseId = process.env.NOTION_KNOWLEDGE_DATABASE_ID;
-  if (!process.env.NOTION_API_KEY || !databaseId) return [];
+  const dataSourceId = process.env.NOTION_KNOWLEDGE_DATA_SOURCE_ID;
+  if (!process.env.NOTION_API_KEY || !dataSourceId) return [];
 
-  const result = await queryNotionDatabase(databaseId, {
+  const result = await queryNotionDataSource(dataSourceId, {
     page_size: Math.max(1, Math.min(20, limit)),
     filter: {
       and: [
