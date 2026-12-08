@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
+import { getVerifiedTeaGuidance } from '../_lib/notion';
 
 type Req = { method?: string; body?: unknown };
 type Res = {
@@ -77,9 +78,18 @@ export default async function handler(req: Req, res: Res) {
       Runyankore: 'Write in fluent, natural Runyankore as spoken in western Uganda. Use familiar farming vocabulary and respectful, simple phrasing. Do not substitute Luganda or Swahili, and do not translate word-for-word from English.',
       Swahili: 'Write in fluent, natural East African Kiswahili that is easy for Ugandan farmers to understand. Use familiar agricultural vocabulary and respectful, simple phrasing. Do not translate word-for-word from English.',
     };
+    let verifiedGuidance: Array<{ topic: string; guidance: string; source: string; sourceUrl: string }> = [];
+    try {
+      verifiedGuidance = await getVerifiedTeaGuidance(8);
+    } catch (knowledgeError) {
+      console.warn('[diagnosis] Verified Notion knowledge unavailable; continuing without it.', knowledgeError);
+    }
+    const knowledgeContext = verifiedGuidance.length
+      ? `\n\nVERIFIED AGRICULTURAL KNOWLEDGE (use only when relevant; do not override image evidence):\n${verifiedGuidance.map((item) => `- ${item.topic}: ${item.guidance} Source: ${item.source || 'Not provided'} ${item.sourceUrl || ''}`).join('\n').slice(0, 6000)}`
+      : '';
     const prompt = `You are a senior tea agronomist specializing in Ugandan tea cultivation (Camellia sinensis).
 Carefully analyze the attached crop photo. Consider Blister Blight, Grey Blight, Brown Blight, Red Rust, Tea Mosquito Bug Damage, Red Spider Mite, nutrient deficiencies, and healthy tea leaves.
-Context: ${context}
+Context: ${context}${knowledgeContext}
 
 LANGUAGE REQUIREMENT: Write every farmer-facing text field in ${language}. ${languageGuidance[language] || languageGuidance.English}
 Keep established disease names recognizable; where useful, give a short local-language explanation beside the name. Keep explanations and instructions in the requested language. Avoid awkward literal translations, unnecessary English, mixed-language sentences, and invented local disease names. Use short, practical sentences a tea farmer can understand. Preserve numbers, units, and safety warnings accurately. If a precise local term is uncertain, explain the symptom plainly rather than inventing a word.
