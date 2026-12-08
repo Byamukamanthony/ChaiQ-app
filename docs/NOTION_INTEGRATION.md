@@ -1,6 +1,6 @@
 # ChaiQ Connect — Notion API integration
 
-This document describes the Notion integration for ChaiQ. It intentionally contains no credentials, farmer personal data, or live database identifiers.
+This document describes the Notion integration for ChaiQ. It intentionally contains no credentials, farmer personal data, or live data source identifiers.
 
 ## Architecture
 
@@ -15,11 +15,11 @@ This document describes the Notion integration for ChaiQ. It intentionally conta
 Configure these in the Vercel project under Project → Settings → Environment Variables. Add them to Preview first, test, then add to Production when ready.
 
 - `NOTION_API_KEY`: Internal integration secret from Notion. Server-only. Never prefix with `VITE_` or `NEXT_PUBLIC_`.
-- `NOTION_CASES_DATABASE_ID`: Farmer Cases database ID.
-- `NOTION_FOLLOWUPS_DATABASE_ID`: Field Follow-ups database ID.
-- `NOTION_KNOWLEDGE_DATABASE_ID`: Agricultural Knowledge database ID.
+- `NOTION_CASES_DATA_SOURCE_ID`: Farmer Cases data source ID.
+- `NOTION_FOLLOWUPS_DATA_SOURCE_ID`: Field Follow-ups database ID.
+- `NOTION_KNOWLEDGE_DATA_SOURCE_ID`: Agricultural Knowledge database ID.
 
-The database identifiers are available from the corresponding Notion database URLs. Do not copy them into public slides or commit live values to source control.
+The data source IDs are available from each database's data source details. Do not copy them into public documentation or commit live values to source control. Do not copy them into public slides or commit live values to source control.
 
 ## Notion setup
 
@@ -30,7 +30,7 @@ The database identifiers are available from the corresponding Notion database UR
 5. Add the three database identifiers to Vercel as server-side environment variables.
 6. Redeploy a Preview deployment and test before promoting to Production.
 
-The ChatGPT Notion connector is not the same credential as the Notion API integration used by the ChaiQ server.
+The ChatGPT Notion connector is not the same credential as the Notion API integration used by the ChaiQ server. This integration uses Notion API version 2026-03-11 and the data-sources endpoints.
 
 ## API routes
 
