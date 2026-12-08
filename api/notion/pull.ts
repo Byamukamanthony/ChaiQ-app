@@ -3,7 +3,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { z } from 'zod';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import { getFirestoreDocument, patchFirestoreDocument } from '../_lib/firestoreRest';
-import { getPlainText, notionDatabaseId, queryNotionDatabase } from '../_lib/notion';
+import { getPlainText, notionDataSourceId, queryNotionDataSource } from '../_lib/notion';
 
 type Req = { method?: string; headers: Record<string, string | string[] | undefined>; body?: unknown };
 type Res = { status: (code: number) => Res; setHeader: (name: string, value: string) => void; json: (body: unknown) => void };
@@ -43,9 +43,9 @@ export default async function handler(req: Req, res: Res) {
   }
 
   try {
-    const databaseId = notionDatabaseId(process.env.NOTION_CASES_DATABASE_ID);
-    if (!databaseId || !process.env.NOTION_API_KEY) return res.status(503).json({ error: 'Notion case database is not configured.' });
-    const found = await queryNotionDatabase(databaseId, {
+    const dataSourceId = notionDataSourceId(process.env.NOTION_CASES_DATA_SOURCE_ID);
+    if (!dataSourceId || !process.env.NOTION_API_KEY) return res.status(503).json({ error: 'Notion case data source is not configured.' });
+    const found = await queryNotionDataSource(dataSourceId, {
       page_size: 1,
       filter: { property: 'ChaiQ Case ID', rich_text: { equals: parsed.data.caseId } },
     });
