@@ -82,8 +82,8 @@ export default async function handler(req: Req, res: Res) {
     let page: { id: string; url: string; last_edited_time?: string };
 
     if (recordType === 'case') {
-      const databaseId = process.env.NOTION_CASES_DATABASE_ID;
-      if (!databaseId) return res.status(503).json({ error: 'NOTION_CASES_DATABASE_ID is not configured.' });
+      const dataSourceId = process.env.NOTION_CASES_DATA_SOURCE_ID;
+      if (!dataSourceId) return res.status(503).json({ error: 'NOTION_CASES_DATABASE_ID is not configured.' });
       const observation = record.observationId
         ? await getFirestoreDocument('observations', String(record.observationId), token) || {}
         : {};
@@ -97,7 +97,7 @@ export default async function handler(req: Req, res: Res) {
         observation.affectedArea ? `Affected area: ${redactContactDetails(observation.affectedArea, 100)}` : '',
         disease,
       ].filter(Boolean).join('\n');
-      page = await upsertNotionPage(databaseId, 'ChaiQ Case ID', recordId, {
+      page = await upsertNotionPage(dataSourceId, 'ChaiQ Case ID', recordId, {
         Name: titleProperty(`${disease} — ${record.district || 'Uganda'} — ${privateReference(recordId, 'CASE')}`),
         'ChaiQ Case ID': richText(recordId, 100),
         'Farmer Reference': richText(privateReference(record.farmerId, 'FARMER'), 100),
@@ -117,7 +117,7 @@ export default async function handler(req: Req, res: Res) {
         'ChaiQ Record URL': { url: 'https://chaiq-app.vercel.app' },
       });
     } else {
-      const databaseId = process.env.NOTION_FOLLOWUPS_DATABASE_ID;
+      const databaseId = process.env.NOTION_FOLLOWUPS_DATA_SOURCE_ID;
       if (!databaseId) return res.status(503).json({ error: 'NOTION_FOLLOWUPS_DATABASE_ID is not configured.' });
       const isVisit = recordType === 'fieldVisit';
       const followUpId = isVisit ? `visit-${recordId}` : recordId;
