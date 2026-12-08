@@ -1,17 +1,16 @@
+import { createHash } from 'node:crypto';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
-import { dateProperty, notionDatabaseId, richText, titleProperty, toIsoDate, upsertNotionPage } from '../_lib/notion';
+import { getFirestoreDocument, patchFirestoreDocument } from '../_lib/firestoreRest';
+import { dateProperty, richText, titleProperty, toIsoDate, upsertNotionPage } from '../_lib/notion';
 
 type Req = { method?: string; headers: Record<string, string | string[] | undefined>; body?: unknown };
 type Res = { status: (code: number) => Res; setHeader: (name: string, value: string) => void; json: (body: unknown) => void };
 
 const adminApp = getApps().length ? getApp() : initializeApp({ projectId: firebaseConfig.projectId });
 const adminAuth = getAuth(adminApp);
-const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
-
 const requestSchema = z.object({
   recordType: z.enum(['case', 'followUp', 'fieldVisit']),
   recordId: z.string().min(1).max(160),
@@ -23,13 +22,21 @@ function bearerToken(req: Req): string {
   return typeof value === 'string' && value.startsWith('Bearer ') ? value.slice(7) : '';
 }
 
-function shortRef(value: unknown): string {
+function privateReference(value: unknown, prefix: string): string {
   const raw = String(value || '');
-  return raw ? raw.slice(0, 8).toUpperCase() : 'UNKNOWN';
+  if (!raw) return prefix + '-UNKNOWN';
+  return prefix + '-' + createHash('sha256').update(raw).digest('hex').slice(0, 8).toUpperCase();
 }
 
 function safeStatus(value: unknown, allowed: string[], fallback: string): string {
   return allowed.includes(String(value || '')) ? String(value) : fallback;
+}
+
+function redactContactDetails(value: unknown, maxLength = 1800): string {
+  return String(value ?? '')
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email hidden]')
+    .replace(/(?:\+?256|0)\s?\d(?:[\s()-]*\d){8,9}/g, '[phone hidden]')
+    .slice(0, maxLength);
 }
 
 export default async function handler(req: Req, res: Res) {
@@ -57,15 +64,12 @@ export default async function handler(req: Req, res: Res) {
   if (!process.env.NOTION_API_KEY) return res.status(503).json({ error: 'Notion integration is not configured yet.' });
 
   const { recordType, recordId } = parsed.data;
-  const actorSnap = await db.collection('users').doc(uid).get();
-  if (!actorSnap.exists) return res.status(403).json({ error: 'A ChaiQ user profile is required.' });
-  const actor = actorSnap.data() || {};
+  const actor = await getFirestoreDocument('users', uid, token);
+  if (!actor) return res.status(403).json({ error: 'A ChaiQ user profile is required.' });
 
   const collectionName = recordType === 'case' ? 'cases' : recordType === 'followUp' ? 'followUps' : 'fieldVisits';
-  const recordRef = db.collection(collectionName).doc(recordId);
-  const recordSnap = await recordRef.get();
-  if (!recordSnap.exists) return res.status(404).json({ error: 'ChaiQ record not found.' });
-  const record = recordSnap.data() || {};
+  const record = await getFirestoreDocument(collectionName, recordId, token);
+  if (!record) return res.status(404).json({ error: 'ChaiQ record not found or access is not permitted.' });
 
   const actorRole = String(actor.role || 'farmer');
   const ownsRecord = record.farmerId === uid || record.officerId === uid;
@@ -80,23 +84,25 @@ export default async function handler(req: Req, res: Res) {
     if (recordType === 'case') {
       const databaseId = process.env.NOTION_CASES_DATABASE_ID;
       if (!databaseId) return res.status(503).json({ error: 'NOTION_CASES_DATABASE_ID is not configured.' });
-      const observationSnap = record.observationId
-        ? await db.collection('observations').doc(String(record.observationId)).get()
-        : null;
-      const observation = observationSnap?.data() || {};
-      const disease = String(record.diseaseName || observation.diseaseName || 'Crop-health report').slice(0, 120);
+      const observation = record.observationId
+        ? await getFirestoreDocument('observations', String(record.observationId), token) || {}
+        : {};
+      const disease = redactContactDetails(record.diseaseName || observation.diseaseName || 'Crop-health report', 120);
       const assessment = [
-        observation.cause ? `Likely cause: ${observation.cause}` : '',
-        observation.recommendedAction ? `Suggested next step: ${observation.recommendedAction}` : '',
-        Array.isArray(observation.treatmentSteps) ? observation.treatmentSteps.slice(0, 5).join('; ') : '',
+        observation.cause ? `Likely cause: ${redactContactDetails(observation.cause, 300)}` : '',
+        observation.recommendedAction ? `Suggested next step: ${redactContactDetails(observation.recommendedAction, 600)}` : '',
+        Array.isArray(observation.treatmentSteps) ? observation.treatmentSteps.slice(0, 5).map((step: unknown) => redactContactDetails(step, 250)).join('; ') : '',
       ].filter(Boolean).join('\n').slice(0, 1800);
-      const symptoms = [observation.notes, observation.affectedArea ? `Affected area: ${observation.affectedArea}` : ''].filter(Boolean).join('\n');
+      const symptoms = [
+        observation.affectedArea ? `Affected area: ${redactContactDetails(observation.affectedArea, 100)}` : '',
+        disease,
+      ].filter(Boolean).join('\n');
       page = await upsertNotionPage(databaseId, 'ChaiQ Case ID', recordId, {
-        Name: titleProperty(`${disease} — ${record.district || 'Uganda'} — ${shortRef(recordId)}`),
+        Name: titleProperty(`${disease} — ${record.district || 'Uganda'} — ${privateReference(recordId, 'CASE')}`),
         'ChaiQ Case ID': richText(recordId, 100),
-        'Farmer Reference': richText(`Farmer ${shortRef(record.farmerId)}`, 100),
-        'Farm Reference': richText(record.farmId ? `Farm ${shortRef(record.farmId)}` : '', 100),
-        District: richText(record.district || '', 100),
+        'Farmer Reference': richText(privateReference(record.farmerId, 'FARMER'), 100),
+        'Farm Reference': richText(privateReference(record.farmId, 'FARM'), 100),
+        District: richText(redactContactDetails(record.district || '', 80), 100),
         Crop: { select: { name: 'Tea' } },
         'Reported Symptoms': richText(symptoms || disease),
         'AI Assessment': richText(assessment || disease),
@@ -105,8 +111,8 @@ export default async function handler(req: Req, res: Res) {
         Status: { status: { name: safeStatus(record.status, ['Open', 'Assigned', 'Monitoring', 'Resolved', 'Escalated'], 'Open') } },
         'Submitted At': dateProperty(toIsoDate(record.createdAt) || now),
         'Last Synced At': dateProperty(now),
-        'Assigned Officer': richText(record.assignedOfficerName || '', 100),
-        'Extension Notes': richText(record.agronomicNotes || '', 1800),
+        'Assigned Officer': richText(redactContactDetails(record.assignedOfficerName || '', 100), 100),
+        'Extension Notes': richText(redactContactDetails(record.agronomicNotes || '', 1800), 1800),
         'Last Reviewed': dateProperty(record.updatedAt ? toIsoDate(record.updatedAt) : null),
         'ChaiQ Record URL': { url: 'https://chaiq-app.vercel.app' },
       });
@@ -115,43 +121,45 @@ export default async function handler(req: Req, res: Res) {
       if (!databaseId) return res.status(503).json({ error: 'NOTION_FOLLOWUPS_DATABASE_ID is not configured.' });
       const isVisit = recordType === 'fieldVisit';
       const followUpId = isVisit ? `visit-${recordId}` : recordId;
-      const linkedCase = record.caseId || record.observationId || '';
       const dueDate = isVisit ? record.visitDate : record.dueDate;
       const status = isVisit ? (record.followUpRequired ? 'In Progress' : 'Completed') : (record.outcome === 'Resolved' ? 'Completed' : 'In Progress');
       page = await upsertNotionPage(databaseId, 'Follow-up ID', followUpId, {
         Name: titleProperty(isVisit
-          ? `Field visit — ${record.farmName || 'Farm'} — ${dueDate || shortRef(recordId)}`
-          : `Follow-up — ${record.diseaseName || 'Crop health'} — ${shortRef(recordId)}`),
+          ? `Field visit — ${dueDate || privateReference(recordId, 'VISIT')}`
+          : `Follow-up — ${redactContactDetails(record.diseaseName || 'Crop health', 100)} — ${privateReference(recordId, 'FOLLOWUP')}`),
         'Follow-up ID': richText(followUpId, 100),
-        'ChaiQ Case ID': richText(linkedCase ? String(linkedCase) : '', 100),
-        'Farmer Reference': richText(`Farmer ${shortRef(record.farmerId)}`, 100),
-        'Assigned Officer': richText(record.officerName || record.assignedOfficerName || '', 100),
+        'ChaiQ Case ID': richText(record.caseId ? String(record.caseId) : '', 100),
+        'ChaiQ Observation ID': richText(record.observationId ? String(record.observationId) : '', 100),
+        'Farmer Reference': richText(privateReference(record.farmerId, 'FARMER'), 100),
+        'Assigned Officer': richText(redactContactDetails(record.officerName || record.assignedOfficerName || '', 100), 100),
         'Due Date': dateProperty(dueDate ? toIsoDate(dueDate) || String(dueDate) : null),
-        Findings: richText(record.findings || record.notes || '', 1800),
-        Recommendations: richText(record.recommendations || record.notes || '', 1800),
+        Findings: richText(redactContactDetails(record.findings || record.notes || '', 1800), 1800),
+        Recommendations: richText(redactContactDetails(record.recommendations || record.notes || '', 1800), 1800),
         Outcome: { select: { name: safeStatus(record.outcome, ['Pending', 'Improving', 'Resolved', 'Worsened', 'Escalated'], 'Pending') } },
         Status: { status: { name: safeStatus(status, ['Open', 'In Progress', 'Completed'], 'Open') } },
         'Last Synced At': dateProperty(now),
       });
     }
 
-    await recordRef.set({
-      notionPageId: page.id,
-      notionPageUrl: page.url,
-      notionPageLastEditedAt: page.last_edited_time || now,
-      notionSyncStatus: 'synced',
-      notionSyncedAt: FieldValue.serverTimestamp(),
-      notionSyncError: FieldValue.delete(),
-    }, { merge: true });
+    // Farmers can create their own crop cases but the current Firestore rules
+    // intentionally reserve case updates for organisation staff/admins.
+    // Keep the Notion sync successful without attempting a forbidden metadata write.
+    const canWriteMetadata = actorRole === 'super_admin' ||
+      sameOrganisation && ['field_officer', 'org_admin'].includes(actorRole) ||
+      recordType === 'followUp' && ownsRecord;
+    if (canWriteMetadata) {
+      await patchFirestoreDocument(collectionName, recordId, {
+        notionPageId: page.id,
+        notionPageUrl: page.url,
+        notionPageLastEditedAt: page.last_edited_time || now,
+        notionSyncStatus: 'synced',
+        notionSyncedAt: now,
+      }, token, ['notionSyncError']);
+    }
 
     return res.status(200).json({ ok: true, recordType, notionPageId: page.id, notionPageUrl: page.url });
   } catch (error: any) {
     console.error('[ChaiQ Notion sync]', error?.message || error);
-    await recordRef.set({
-      notionSyncStatus: 'failed',
-      notionSyncError: String(error?.message || 'Notion synchronization failed.').slice(0, 300),
-      notionSyncAttemptedAt: FieldValue.serverTimestamp(),
-    }, { merge: true }).catch(() => {});
     return res.status(502).json({ error: 'The ChaiQ record was saved, but Notion synchronization failed. It can be retried.' });
   }
 }
