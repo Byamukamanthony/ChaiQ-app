@@ -14,6 +14,7 @@ import {
   Search,
   CheckCircle2,
   AlertCircle,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import {
@@ -31,6 +32,7 @@ import {
   formatFriendlyFirestoreError,
   OperationType,
 } from '../../lib/firebase';
+import { refreshCaseFromNotion, syncNotionRecord } from '../../lib/notionSync';
 import {
   CaseStatus,
   CropCase,
@@ -298,6 +300,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, casePath);
       }
+      void syncNotionRecord('case', item.id);
       await logAuditEvent({
         action: 'UPDATE_CROP_CASE',
         entityType: 'case',
@@ -359,7 +362,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
       const farm = farms.find((f) => f.id === parsed.farmId);
 
       try {
-        await addDoc(collection(db, 'fieldVisits'), {
+        const visitRef = await addDoc(collection(db, 'fieldVisits'), {
           organisationId: selectedOrgId,
           officerId: profile.uid,
           officerName: (profile.displayName || 'Officer').trim().slice(0, 100) || 'Officer',
@@ -373,6 +376,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
           followUpRequired: parsed.followUpRequired,
           createdAt: Timestamp.now(),
         });
+        void syncNotionRecord('fieldVisit', visitRef.id);
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, 'fieldVisits');
       }
@@ -419,6 +423,7 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, followUpPath);
       }
+      void syncNotionRecord('followUp', item.id);
       setFeedback({ type: 'success', message: `Follow-up marked as ${outcome}.` });
     } catch (err: any) {
       setFeedback({
@@ -812,6 +817,21 @@ export default function OrganisationPortal({ profile, organisations }: Organisat
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-base font-bold text-text-primary">Crop-Health Case Management</h2>
                 <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="outline" onClick={async () => {
+                    const targets = filteredCases;
+                    if (targets.length === 0) {
+                      setFeedback({ type: "error", message: "No linked Notion cases yet. Save or update a case first to create its Notion record." });
+                      return;
+                    }
+                    let refreshed = 0;
+                    for (const item of targets) {
+                      const result = await refreshCaseFromNotion(item.id);
+                      if (result.ok) refreshed += 1;
+                    }
+                    setFeedback({ type: refreshed ? "success" : "error", message: refreshed ? "Refreshed " + refreshed + " case(s) from Notion." : "No Notion case updates could be retrieved." });
+                  }}>
+                    <RefreshCw size={14} className="mr-1.5" /> Refresh from Notion
+                  </Button>
                   <select
                     value={caseStatusFilter}
                     onChange={(e) => setCaseStatusFilter(e.target.value as any)}

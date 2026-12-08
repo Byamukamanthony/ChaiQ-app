@@ -9,6 +9,10 @@ import { getAuth } from 'firebase-admin/auth';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { z } from 'zod';
+import { getVerifiedTeaGuidance } from './api/_lib/notion';
+import notionSyncHandler from './api/notion/sync';
+import notionPullHandler from './api/notion/pull';
+import notionKnowledgeHandler from './api/notion/knowledge';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 
 dotenv.config();
@@ -265,6 +269,11 @@ async function startServer() {
 
   app.use(express.json({ limit: '4mb' }));
 
+  // Reuse the same authenticated Notion handlers in local Express development.
+  app.post('/api/notion/sync', (req, res) => notionSyncHandler(req as any, res as any));
+  app.post('/api/notion/pull', (req, res) => notionPullHandler(req as any, res as any));
+  app.get('/api/notion/knowledge', (req, res) => notionKnowledgeHandler(req as any, res as any));
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       status: 'ok',
@@ -328,9 +337,18 @@ async function startServer() {
           'Write in fluent, natural East African Kiswahili that is easy for Ugandan farmers to understand. Use familiar agricultural vocabulary and respectful, simple phrasing. Do not translate word-for-word from English.',
       };
 
+      let verifiedGuidance: Array<{ topic: string; guidance: string; source: string; sourceUrl: string }> = [];
+      try {
+        verifiedGuidance = await getVerifiedTeaGuidance(8);
+      } catch (knowledgeError) {
+        console.warn('[diagnosis] Verified Notion knowledge unavailable; continuing without it.', knowledgeError);
+      }
+      const knowledgeContext = verifiedGuidance.length
+        ? `\n\nVERIFIED AGRICULTURAL KNOWLEDGE (use only when relevant; do not override image evidence):\n${verifiedGuidance.map((item) => `- ${item.topic}: ${item.guidance} Source: ${item.source || 'Not provided'} ${item.sourceUrl || ''}`).join('\n').slice(0, 6000)}`
+        : '';
       const prompt = `You are a senior tea agronomist specializing in Ugandan tea cultivation (Camellia sinensis).
 Carefully analyze the attached crop photo. Consider Blister Blight, Grey Blight, Brown Blight, Red Rust, Tea Mosquito Bug Damage, Red Spider Mite, nutrient deficiencies, and healthy tea leaves.
-Context: ${contextLines}
+Context: ${contextLines}${knowledgeContext}
 
 LANGUAGE REQUIREMENT: Write every farmer-facing text field in ${language}. ${languageGuidance[language] || languageGuidance.English}
 Keep established disease names recognizable; where useful, give a short local-language explanation beside the name. Keep explanations and instructions in the requested language. Avoid awkward literal translations, unnecessary English, mixed-language sentences, and invented local disease names. Use short, practical sentences a tea farmer can understand. Preserve numbers, units, and safety warnings accurately. If a precise local term is uncertain, explain the symptom plainly rather than inventing a word.

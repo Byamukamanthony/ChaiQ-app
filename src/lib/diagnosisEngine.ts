@@ -7,6 +7,7 @@ import {
   handleFirestoreError,
   OperationType,
 } from './firebase';
+import { syncNotionRecord } from './notionSync';
 import { enqueueObservation, QueuedObservation } from './offlineQueue';
 import { saveLeafScanToBucket } from './storageBucket';
 import { saveLocalFollowUp, saveLocalObservation } from './localFarmStore';
@@ -275,7 +276,8 @@ export async function analyzeAndSaveObservation(
       followUpPayload.organisationId = ctx.profile.organisationId;
     }
     try {
-      await addDoc(collection(db, 'followUps'), followUpPayload);
+      const followUpRef = await addDoc(collection(db, 'followUps'), followUpPayload);
+      void syncNotionRecord('followUp', followUpRef.id);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'followUps');
     }
@@ -298,7 +300,8 @@ export async function analyzeAndSaveObservation(
     if (ctx.farmId) casePayload.farmId = ctx.farmId;
     if (ctx.farmName) casePayload.farmName = ctx.farmName.slice(0, 120);
     try {
-      await addDoc(collection(db, 'cases'), casePayload);
+      const caseRef = await addDoc(collection(db, 'cases'), casePayload);
+      void syncNotionRecord('case', caseRef.id);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'cases');
     }
