@@ -75,12 +75,12 @@ export function toIsoDate(value: any): string | null {
 }
 
 export async function upsertNotionPage(
-  databaseId: string,
+  dataSourceId: string,
   keyProperty: string,
   keyValue: string,
   properties: JsonRecord
 ): Promise<{ id: string; url: string; last_edited_time?: string }> {
-  const dataSource = notionDataSourceId(databaseId);
+  const dataSource = notionDataSourceId(dataSourceId);
   if (!dataSource) throw new Error('The required Notion data source ID is not configured.');
 
   const query = await notionRequest<JsonRecord>(`data_sources/${dataSource}/query`, 'POST', {
