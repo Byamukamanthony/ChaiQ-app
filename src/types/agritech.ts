@@ -117,6 +117,14 @@ export interface CropCase {
   assignedOfficerName?: string;
   status: CaseStatus;
   agronomicNotes?: string;
+  notionPageId?: string;
+  notionPageUrl?: string;
+  notionPageLastEditedAt?: string;
+  notionSyncStatus?: 'pending' | 'synced' | 'failed';
+  notionSyncError?: string;
+  notionSyncedAt?: any;
+  notionPulledAt?: any;
+  lastNotionReviewedAt?: string;
   createdAt: any;
   updatedAt?: any;
 }
