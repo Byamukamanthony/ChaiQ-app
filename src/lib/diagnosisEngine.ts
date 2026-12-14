@@ -48,7 +48,7 @@ export async function compressImageForUpload(file: File): Promise<CompressedImag
       el.src = bitmapUrl;
     });
 
-    const maxDim = 900;
+    const maxDim = 768;
     const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
     const width = Math.max(1, Math.round(img.width * scale));
     const height = Math.max(1, Math.round(img.height * scale));
@@ -60,7 +60,7 @@ export async function compressImageForUpload(file: File): Promise<CompressedImag
     if (!ctx) throw new Error('Image processing unavailable.');
 
     ctx.drawImage(img, 0, 0, width, height);
-    let dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.68);
     if (dataUrl.length > 300000) {
       dataUrl = canvas.toDataURL('image/jpeg', 0.55);
     }
