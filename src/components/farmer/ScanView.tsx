@@ -80,6 +80,8 @@ export default function ScanView({
   const [pendingQueue, setPendingQueue] = useState<QueuedObservation[]>([]);
   const [result, setResult] = useState<CropObservation | null>(initialObservation);
   const [showFullPlan, setShowFullPlan] = useState(false);
+  const [marketplaceMatches, setMarketplaceMatches] = useState<any[]>([]);
+  const [marketplaceLoading, setMarketplaceLoading] = useState(false);
 
   const [selectedLang, setSelectedLang] = useState<SupportedLanguage>(
     profile.preferredLanguage || 'English'
@@ -90,6 +92,39 @@ export default function ScanView({
 
   const availablePlots = selectedFarmId ? plotsByFarm[selectedFarmId] || [] : [];
   const needsLiveCamera = !result && !previewDataUrl;
+
+  useEffect(() => {
+    if (!result || result.isHealthy || !isOnline) {
+      setMarketplaceMatches([]);
+      setMarketplaceLoading(false);
+      return;
+    }
+    let active = true;
+    setMarketplaceLoading(true);
+    fetch('/api/marketplace', { headers: { Accept: 'application/json' } })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Marketplace unavailable');
+        return response.json();
+      })
+      .then((payload) => {
+        if (!active || !Array.isArray(payload.items)) return;
+        const diagnosisText = [result.diseaseName, result.cause || '', result.recommendedAction || '', ...(result.treatmentSteps || [])].join(' ').toLowerCase();
+        const terms = new Set(diagnosisText.replace(/[^a-z0-9\\s-]/g, ' ').split(/\\s+/).filter((word) => word.length >= 4));
+        const inputTerms = ['fungicide','fungicides','pesticide','pesticides','insecticide','insecticides','acaricide','fertilizer','fertiliser','fertilizers','fertilisers','foliar','copper','sprayer','sprayers','bio-control','biocontrol','micronutrient','micronutrients','compost','manure'];
+        const requestedTypes = inputTerms.filter((term) => diagnosisText.includes(term));
+        const matches = payload.items.filter((item: any) => {
+          if (String(item.category || '').toLowerCase() !== 'inputs') return false;
+          const itemText = `${item.title || ''} ${item.description || ''}`.toLowerCase();
+          const typeMatch = requestedTypes.some((term) => itemText.includes(term) || itemText.includes(term.replace(/s$/, '')));
+          const overlap = [...terms].filter((term) => term.length >= 5 && itemText.includes(term));
+          return typeMatch || overlap.length >= 2;
+        }).slice(0, 3);
+        setMarketplaceMatches(matches);
+      })
+      .catch(() => { if (active) setMarketplaceMatches([]); })
+      .finally(() => { if (active) setMarketplaceLoading(false); });
+    return () => { active = false; };
+  }, [result, isOnline]);
 
   useEffect(() => {
     listQueuedObservations(profile.uid).then(setPendingQueue).catch(() => {});
@@ -721,6 +756,35 @@ export default function ScanView({
                   'Inspect surrounding bushes and follow the treatment checklist.'}
               </p>
             </div>
+
+            {(marketplaceLoading || marketplaceMatches.length > 0) && (
+              <section className="space-y-2 rounded-xl border border-border bg-background p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-text-primary">Relevant marketplace supplies</h3>
+                  <span className="text-[10px] font-semibold text-muted">Matched to this diagnosis</span>
+                </div>
+                {marketplaceLoading ? (
+                  <p className="text-xs text-text-secondary">Checking available farm inputs…</p>
+                ) : (
+                  <div className="space-y-2">
+                    {marketplaceMatches.map((item) => (
+                      <a key={item.id} href={item.sourceUrl} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between gap-3 rounded-lg border border-border p-3 hover:bg-surface-muted transition-colors">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-text-primary">{item.title}</p>
+                          <p className="text-[11px] text-text-secondary line-clamp-2">{item.description}</p>
+                          <p className="text-[11px] text-muted mt-1">{item.seller || 'Supplier'} · {item.district || 'Uganda'}</p>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <p className="text-xs font-bold text-text-primary">{item.priceLabel || `${item.currency || 'UGX'} ${Number(item.price || 0).toLocaleString()}`}</p>
+                          <span className="text-[10px] font-semibold text-primary">View supplier ↗</span>
+                        </div>
+                      </a>
+                    ))}
+                    <p className="text-[10px] text-muted">Matching catalogue listings only; not a prescription or endorsement. Confirm suitability, registration, stock and label instructions with a qualified tea extension officer or supplier before use.</p>
+                  </div>
+                )}
+              </section>
+            )}
 
             {showFullPlan && (
               <div className="rounded-xl bg-background border border-border p-3.5 space-y-2">
