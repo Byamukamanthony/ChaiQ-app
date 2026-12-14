@@ -109,7 +109,7 @@ export default function ScanView({
       .then((payload) => {
         if (!active || !Array.isArray(payload.items)) return;
         const diagnosisText = [result.diseaseName, result.cause || '', result.recommendedAction || '', ...(result.treatmentSteps || [])].join(' ').toLowerCase();
-        const terms = new Set(diagnosisText.replace(/[^a-z0-9\\s-]/g, ' ').split(/\\s+/).filter((word) => word.length >= 4));
+        const terms = new Set(diagnosisText.replace(/[^a-z0-9\s-]/g, ' ').split(/\s+/).filter((word) => word.length >= 4));
         const inputTerms = ['fungicide','fungicides','pesticide','pesticides','insecticide','insecticides','acaricide','fertilizer','fertiliser','fertilizers','fertilisers','foliar','copper','sprayer','sprayers','bio-control','biocontrol','micronutrient','micronutrients','compost','manure'];
         const requestedTypes = inputTerms.filter((term) => diagnosisText.includes(term));
         const matches = payload.items.filter((item: any) => {
