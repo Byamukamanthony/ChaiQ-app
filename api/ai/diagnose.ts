@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
-import { getVerifiedTeaGuidance } from '../_lib/notion';
+import { getVerifiedTeaGuidance } from '../_lib/notion.js';
 
 type Req = { method?: string; body?: unknown };
 type Res = {
@@ -59,7 +59,7 @@ export default async function handler(req: Req, res: Res) {
   }
   if (!process.env.GEMINI_API_KEY) {
     console.error('[diagnosis] GEMINI_API_KEY is missing from Vercel environment variables.');
-    return res.status(503).json({ error: 'AI diagnosis is not configured. Add GEMINI_API_KEY to the Vercel project environment and redeploy.' });
+    return res.status(503).json({ error: 'AI diagnosis is temporarily unavailable. Please try again shortly.' });
   }
 
   try {
