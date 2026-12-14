@@ -1,6 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
-import { getVerifiedTeaGuidance } from '../_lib/notion.js';
 
 type Req = { method?: string; body?: unknown };
 type Res = {
@@ -78,36 +77,17 @@ export default async function handler(req: Req, res: Res) {
       Runyankore: 'Write in fluent, natural Runyankore as spoken in western Uganda. Use familiar farming vocabulary and respectful, simple phrasing. Do not substitute Luganda or Swahili, and do not translate word-for-word from English.',
       Swahili: 'Write in fluent, natural East African Kiswahili that is easy for Ugandan farmers to understand. Use familiar agricultural vocabulary and respectful, simple phrasing. Do not translate word-for-word from English.',
     };
-    let verifiedGuidance: Array<{ topic: string; guidance: string; source: string; sourceUrl: string }> = [];
-    try {
-      verifiedGuidance = await getVerifiedTeaGuidance(8);
-    } catch (knowledgeError) {
-      console.warn('[diagnosis] Verified Notion knowledge unavailable; continuing without it.', knowledgeError);
-    }
-    const knowledgeContext = verifiedGuidance.length
-      ? `\n\nVERIFIED AGRICULTURAL KNOWLEDGE (use only when relevant; do not override image evidence):\n${verifiedGuidance.map((item) => `- ${item.topic}: ${item.guidance} Source: ${item.source || 'Not provided'} ${item.sourceUrl || ''}`).join('\n').slice(0, 6000)}`
-      : '';
-    const prompt = `You are a senior tea agronomist specializing in Ugandan tea cultivation (Camellia sinensis).
-Carefully analyze the attached crop photo. Consider Blister Blight, Grey Blight, Brown Blight, Red Rust, Tea Mosquito Bug Damage, Red Spider Mite, nutrient deficiencies, and healthy tea leaves.
-Context: ${context}${knowledgeContext}
+    // Keep the diagnosis request on the fast path: remote Notion lookups add
+    // another network round-trip before the image can reach the vision model.
+    const prompt = `You are an experienced tea agronomist for Ugandan Camellia sinensis farms.
+Analyze the attached photo for common tea conditions (blister blight, grey/brown blight, red rust, pest damage, nutrient deficiency) or healthy growth.
 
-LANGUAGE REQUIREMENT: Write every farmer-facing text field in ${language}. ${languageGuidance[language] || languageGuidance.English}
-Keep established disease names recognizable; where useful, give a short local-language explanation beside the name. Keep explanations and instructions in the requested language. Avoid awkward literal translations, unnecessary English, mixed-language sentences, and invented local disease names. Use short, practical sentences a tea farmer can understand. Preserve numbers, units, and safety warnings accurately. If a precise local term is uncertain, explain the symptom plainly rather than inventing a word.
-The 'severity' value must remain exactly Low, Medium, or High for app compatibility. The 'isHealthy' value must be true only when the plant is assessed as healthy; false otherwise.
+Farm context: ${context}
+Write every farmer-facing field in ${language}. Use clear, natural, concise language suitable for a tea farmer. For Luganda, Runyankore and Swahili, use natural local agricultural phrasing, not literal translation. Keep severity exactly Low, Medium or High.
+Return only the requested JSON. Be cautious: do not invent symptoms, disease names, pesticide names or dosages. If the image is unclear or not tea, say a reliable diagnosis cannot be made, use low confidence, and do not recommend chemical treatment. Give safe practical steps; for any chemical use, advise following the product label and local extension guidance.
+Use 3 concise treatment steps. followUpDays: 7 for High, 14 for Medium, 21 for Low.`;
 
-Return JSON with:
-- diseaseName: clear condition title in the requested language
-- isHealthy: boolean
-- affectedArea: affected plant part, in the requested language
-- cause: concise explanation of the likely cause in the requested language; say when uncertain
-- confidence: integer 0-100; do not overstate certainty
-- severity: Low, Medium, or High (Low if healthy)
-- recommendedAction: 1-2 natural, practical sentences in the requested language
-- treatmentSteps: 3-5 specific, safe field steps in the requested language, suitable for Ugandan tea farmers
-- followUpDays: integer days until re-inspection (7 High, 14 Medium, 21 Low)
-If the image is unclear or not a tea plant, clearly say in the requested language that a reliable tea diagnosis cannot be made, set confidence low, and do not recommend a chemical treatment. Never invent symptoms, local terminology, pesticide names, or dosages. For chemical use, advise following the product label and local agricultural extension guidance. Before returning JSON, silently proofread every farmer-facing field for natural grammar, correct local-language usage, clarity, and consistency; rewrite any awkward or mixed-language phrasing. Do not expose this proofreading step.`;
-
-    const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-neon'];
+    const models = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
     let response: any = null;
     let lastError: any = null;
 
@@ -116,7 +96,7 @@ If the image is unclear or not a tea plant, clearly say in the requested languag
         response = await ai.models.generateContent({
           model,
           contents: [{ parts: [{ text: prompt }, { inlineData: { data: cleanBase64, mimeType } }] }],
-          config: { responseMimeType: 'application/json', responseSchema: outputSchema },
+          config: { responseMimeType: 'application/json', responseSchema: outputSchema, maxOutputTokens: 700 },
         });
         break;
       } catch (error: any) {
