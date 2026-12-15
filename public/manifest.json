@@ -11,9 +11,21 @@
   "icons": [
     {
       "src": "/assets/aistudio/Gemini_Generated_Image_fz45sxfz45sxfz45__1__272385d7.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/aistudio/Gemini_Generated_Image_fz45sxfz45sxfz45__1__272385d7.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/assets/aistudio/Gemini_Generated_Image_fz45sxfz45sxfz45__1__272385d7.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
