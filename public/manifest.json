@@ -10,19 +10,19 @@
   "theme_color": "#111312",
   "icons": [
     {
-      "src": "/assets/aistudio/Gemini_Generated_Image_fz45sxfz45sxfz45__1__272385d7.png",
+      "src": "/pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/assets/aistudio/Gemini_Generated_Image_fz45sxfz45sxfz45__1__272385d7.png",
+      "src": "/pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/assets/aistudio/Gemini_Generated_Image_fz45sxfz45sxfz45__1__272385d7.png",
+      "src": "/pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

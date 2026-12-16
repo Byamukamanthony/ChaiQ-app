@@ -87,6 +87,7 @@ export interface CropObservation {
   district?: string;
   clientOfflineId?: string;
   diseaseName: string;
+  isHealthy?: boolean;
   affectedArea?: string;
   cause?: string;
   confidence: number;
