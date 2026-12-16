@@ -109,7 +109,9 @@ function getSafeExternalImageSrc(rawUrl?: string | null): string | null {
   return rawUrl;
 }
 
-const Marketplace: React.FC<{ defaultDistrict?: string }> = ({ defaultDistrict = 'Kampala' }) => {
+const Marketplace: React.FC<{ defaultDistrict?: string }> = ({
+  defaultDistrict = 'Kampala',
+}) => {
   const [currentUser, setCurrentUser] = useState<User | null>(() => auth.currentUser);
   const [listings, setListings] = useState<Listing[]>([]);
   const [externalListings, setExternalListings] = useState<ExternalListing[]>([]);

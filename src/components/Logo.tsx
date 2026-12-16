@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Leaf } from 'lucide-react';
 import { cn } from '../lib/utils';
 
-const LOGO_URL = '/assets/aistudio/Gemini_Generated_Image_fz45sxfz45sxfz45__1__272385d7.png';
+const LOGO_URL = '/assets/aistudio/IMG_0015_0c4c12be.png';
 
 interface LogoProps {
   className?: string;

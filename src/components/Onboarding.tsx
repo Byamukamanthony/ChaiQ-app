@@ -13,13 +13,13 @@ const steps: OnboardingStep[] = [
   {
     title: 'Welcome to ChaiQ Uganda',
     description:
-      'Built for tea farmers, extension officers, and cooperatives across Uganda to monitor crop health and act early.',
+      'Tea agricultural intelligence built for Ugandan growers, cooperatives, and field extension officers.',
     icon: <Logo size="lg" />,
   },
   {
-    title: 'ChaiQ Leaf Scan',
+    title: 'Offline-Ready Leaf Scan',
     description:
-      'Capture a photo of affected tea leaves—even offline. Observations queue locally and sync automatically when signal returns.',
+      'Capture and analyze tea leaves even with poor field connectivity. Observations automatically sync when back online.',
     icon: (
       <div className="w-16 h-16 rounded-2xl bg-accent text-primary flex items-center justify-center">
         <Camera size={32} />
@@ -27,23 +27,23 @@ const steps: OnboardingStep[] = [
     ),
   },
   {
-    title: 'Voice Guidance in Your Language',
+    title: 'Follow-ups & Analytics',
     description:
-      'Listen to clear treatment steps in English, Luganda, Runyankore, or Swahili right from the field.',
+      'Track disease severity trends, soil health, and treatment outcomes across your tea plots and district.',
     icon: (
       <div className="w-16 h-16 rounded-2xl bg-accent text-primary flex items-center justify-center">
-        <Languages size={32} />
+        <ClipboardCheck size={32} />
       </div>
     ),
   },
   {
-    title: 'District Weather & Follow-ups',
+    title: 'Voice Guidance & Microclimate',
     description:
-      'Track district humidity risks for Blister Blight, manage farm plots, and record post-treatment follow-ups.',
+      'Listen to treatment guidance in English, Luganda, Runyankore, or Swahili and check district weather alerts.',
     icon: (
       <div className="w-16 h-16 rounded-2xl bg-accent text-primary flex items-center justify-center gap-1">
+        <Languages size={24} />
         <CloudRain size={24} />
-        <ClipboardCheck size={24} />
       </div>
     ),
   },

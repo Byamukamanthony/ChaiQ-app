@@ -118,6 +118,7 @@ import Badge from './components/Badge';
 import Chip from './components/Chip';
 import Loader from './components/Loader';
 import Logo from './components/Logo';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import Skeleton from './components/Skeleton';
 import Onboarding from './components/Onboarding';
 import Marketplace from './components/Marketplace';
@@ -2623,6 +2624,8 @@ function SettingsPage({ onRestartOnboarding }: { onRestartOnboarding: () => void
           </div>
           <ChevronRight size={18} className="text-muted shrink-0" />
         </button>
+
+        <PWAInstallButton variant="row" />
       </Card>
 
       {/* Role-Gated Workspaces */}
@@ -3141,6 +3144,7 @@ function AppShell() {
           )}
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton variant="compact" />
             <ThemeToggleButton />
             {!hasCloudAccount ? (
               <Button size="sm" variant="outline" onClick={signIn} disabled={signingIn}>
